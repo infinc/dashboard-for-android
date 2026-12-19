@@ -39,6 +39,8 @@ data class ReleaseInfo(
     val sha256: String?,
     /** リリースの説明文（Markdown のまま。画面では `ReleaseNotes.parse()` を通す）。 */
     val notes: String = "",
+    /** 同じリリースの `dashboard.apk.sig`（Ed25519 の署名）の URL。無ければ null（その APK は入れない）。 */
+    val sigUrl: String? = null,
 )
 
 /** 更新のあとに初めて起動したときに出す「何が変わったか」。 */
@@ -295,6 +297,14 @@ class AppUpdater(
                 error(L("ファイルの SHA-256 が一致しません", "The file's SHA-256 doesn't match"))
             }
         }
+        // 署名（Ed25519）。無い・合わない APK はインストーラーへ渡さない（抜け道は作らない）
+        val sigText = release.sigUrl?.let { url ->
+            client.get(url) { header("User-Agent", "Dashboard-Android") }.bodyAsText().take(SIG_MAX_CHARS)
+        }
+        signatureError(part, sigText)?.let {
+            part.delete()
+            error(it)
+        }
         val apk = File(dir, "dashboard.apk")
         check(part.renameTo(apk)) { "rename" }
         apk
@@ -304,6 +314,8 @@ class AppUpdater(
 
     companion object {
         const val REPO = "infinc/dashboard-for-android"
+        /** `.sig` は 90 文字ほど。大きなものは読まない。 */
+        private const val SIG_MAX_CHARS = 1024
         private const val KEY_LAST_RUN = "lastRunVersion"
         private const val KEY_PENDING_TAG = "pendingTag"
         private const val KEY_PENDING_NOTES = "pendingNotes"
@@ -317,6 +329,19 @@ class AppUpdater(
             val b = versionOf(current) ?: return true
             for (i in 0..2) if (a[i] != b[i]) return a[i] > b[i]
             return false
+        }
+
+        /** 署名に問題があれば利用者に見せる文、無ければ null。 */
+        fun signatureError(apk: File, sigText: String?): String? = when {
+            sigText.isNullOrBlank() -> L(
+                "署名（dashboard.apk.sig）がリリースにありません。入れずに止めました",
+                "The release has no signature (dashboard.apk.sig). Stopped without installing",
+            )
+            !ApkSignature.verify(apk, sigText) -> L(
+                "署名を確認できませんでした。配布元が違うか、ファイルが改ざんされています",
+                "Couldn't verify the signature. The source may be wrong or the file was tampered with",
+            )
+            else -> null
         }
 
         /** `/releases/latest` の JSON から、APK（`dashboard.apk` を優先）の情報を取り出す。 */
@@ -333,7 +358,15 @@ class AppUpdater(
             val sha = asset["digest"]?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")?.takeIf { Regex("[0-9a-fA-F]{64}").matches(it) }
             val label = versionOf(tag)?.let { "v${it[0]}.${it[1]}.${it[2]}" } ?: tag
             val notes = root["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            return ReleaseInfo(tag, label, url, asset["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L, sha, notes)
+            // 署名は APK と同じ名前に ".sig"（無ければ dashboard.apk.sig）。配布元は APK と同じく GitHub だけ
+            val apkName = asset["name"]?.jsonPrimitive?.contentOrNull
+            val sigAsset = assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == "$apkName.sig" }
+                ?: assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == "dashboard.apk.sig" }
+            val sigUrl = sigAsset?.get("browser_download_url")?.jsonPrimitive?.contentOrNull?.takeIf { u ->
+                val h = runCatching { java.net.URI(u).host }.getOrNull().orEmpty()
+                u.startsWith("https://") && (h == "github.com" || h.endsWith(".github.com"))
+            }
+            return ReleaseInfo(tag, label, url, asset["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L, sha, notes, sigUrl)
         }
     }
 }

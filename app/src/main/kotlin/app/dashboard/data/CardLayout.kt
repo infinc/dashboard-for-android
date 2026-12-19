@@ -57,11 +57,15 @@ object CardLayout {
         GITHUB(10, 6, "GitHub", "GitHub", "showGithub", { it.showGithub }, { d, on -> d.copy(showGithub = on) }),
         TODO(6, 5, "Todo", "To-do", "showTodo", { it.showTodo }, { d, on -> d.copy(showTodo = on) }),
         HEALTH(8, 6, "空気・体調", "Air & health", "showHealth", { it.showHealth }, { d, on -> d.copy(showHealth = on) }),
+        LORE(8, 5, "六曜・旧暦", "Rokuyō & lunar", "showLore", { it.showLore }, { d, on -> d.copy(showLore = on) }),
+        QUOTE(8, 5, "今日の一句・名言", "Quote of the day", "showQuote", { it.showQuote }, { d, on -> d.copy(showQuote = on) }),
+        HOME(8, 5, "スマートホーム", "Smart home", "showHome", { it.showHome }, { d, on -> d.copy(showHome = on) }),
         // 自作カード（見出しは利用者の付けた名前。配置の画面では「自作 1」など）
         WIDGET1(8, 4, "自作 1", "Custom 1", "showWidget1", { it.showWidget1 }, { d, on -> d.copy(showWidget1 = on) }),
         WIDGET2(8, 4, "自作 2", "Custom 2", "showWidget2", { it.showWidget2 }, { d, on -> d.copy(showWidget2 = on) }),
         WIDGET3(8, 4, "自作 3", "Custom 3", "showWidget3", { it.showWidget3 }, { d, on -> d.copy(showWidget3 = on) }),
         WIDGET4(8, 4, "自作 4", "Custom 4", "showWidget4", { it.showWidget4 }, { d, on -> d.copy(showWidget4 = on) }),
+        CAMERA(8, 5, "カメラ", "Camera", "showCamera", { it.showCamera }, { d, on -> d.copy(showCamera = on) }),
         ;
 
         /** 表示の名前（いまの言語）。 */
@@ -85,6 +89,30 @@ object CardLayout {
     const val GAP_DP = 12
     /** 「カードの配置」で並べられる行の数（横向き）。 */
     const val LAYOUT_ROWS = 4
+    /** 縦向きの配置で並べられる行の数。縦向きは行が足りなければ縦にスクロールするので、横向きより多く持てる。 */
+    const val PORTRAIT_ROWS = 8
+    /**
+     * 縦向きの画面は幅が狭い（1 列が横向きの約 6 割）ので、カードの最小の幅を 1.7 倍（[PORTRAIT_SCALE_PERCENT] %。切り上げ）にする
+     * （どのカードも半分の 12 列には収まる = 2 列に並べられる）。
+     */
+    const val PORTRAIT_SCALE_PERCENT = 170
+
+    /** 向きごとの最小の幅（縦向きは [PORTRAIT_SCALE] 倍。24 列を超えない）。 */
+    fun minSpan(card: Card, portrait: Boolean): Int =
+        if (portrait) kotlin.math.min(COLUMNS, (card.min * PORTRAIT_SCALE_PERCENT + 99) / 100) else card.min
+
+    /** 向きごとの既定の幅（縦向きは [compactSpan]: 半分の幅。時間別予報だけ全幅）。 */
+    fun defaultSpan(card: Card, portrait: Boolean): Int = if (portrait) compactSpan(card) else card.span
+
+    fun layoutRows(portrait: Boolean): Int = if (portrait) PORTRAIT_ROWS else LAYOUT_ROWS
+
+    /** 向きごとに保存している配置（空なら自動）。 */
+    fun layoutOf(d: DisplayConfig, portrait: Boolean): List<List<CardSlot>> = if (portrait) d.cardLayoutPortrait else d.cardLayout
+
+    fun withLayout(d: DisplayConfig, portrait: Boolean, slots: List<List<CardSlot>>): DisplayConfig =
+        if (portrait) d.copy(cardLayoutPortrait = slots) else d.copy(cardLayout = slots)
+
+    fun isPortrait(area: Area): Boolean = area.screenHeightDp > area.screenWidthDp
     /** 画面下のフッター（出典・ボタン・更新時刻）の高さの見積もり。実測前の推定にだけ使う。 */
     private const val FOOTER_DP = 36
 
@@ -194,6 +222,8 @@ object CardLayout {
 
     /** いまの画面での並べ方（[rows] に画面の向きと行数の上限を渡す）。 */
     fun rows(d: DisplayConfig, area: Area): List<List<Tile>> {
+        // 縦向きで縦用の配置があれば、その幅・高さのまま並べる（無ければ 2 列の自動）
+        if (isPortrait(area) && d.cardLayoutPortrait.isNotEmpty()) return arranged(d, PORTRAIT_ROWS, portrait = true)
         val compact = isCompact(area.screenWidthDp, area.screenHeightDp)
         return rows(d, compact, if (compact) Int.MAX_VALUE else rowLimit(d, area))
     }
@@ -278,13 +308,13 @@ object CardLayout {
     // ------------------------------------------------------------ 利用者の配置
 
     /** 保存されている配置を読む（知らない名前・重複・範囲外の幅と高さは落とす／丸める）。表示の有無は見ない。 */
-    fun slots(d: DisplayConfig): List<List<Tile>> {
+    fun slots(d: DisplayConfig, portrait: Boolean = false): List<List<Tile>> {
         val seen = mutableSetOf<Card>()
-        return d.cardLayout.map { row ->
+        return layoutOf(d, portrait).map { row ->
             row.mapNotNull { slot ->
                 val card = card(slot.card) ?: return@mapNotNull null
                 if (!seen.add(card)) return@mapNotNull null
-                Tile(card, slot.span.coerceIn(card.min, COLUMNS), slot.height.coerceIn(1, LAYOUT_ROWS))
+                Tile(card, slot.span.coerceIn(minSpan(card, portrait), COLUMNS), slot.height.coerceIn(1, layoutRows(portrait)))
             }
         }
     }
@@ -303,13 +333,13 @@ object CardLayout {
      * 配置に無いのに表示するカード（古い設定など）は [place] で空いた所へ入れ、入らなければ最後に行を足す。
      * 高さの組み合わせが成り立たなくなったら、高さを使わない並びにする。
      */
-    fun arranged(d: DisplayConfig, maxRows: Int = LAYOUT_ROWS): List<List<Tile>> {
+    fun arranged(d: DisplayConfig, maxRows: Int = LAYOUT_ROWS, portrait: Boolean = false): List<List<Tile>> {
         val show = shown(d).toSet()
-        var rows = trimEnd(slots(d).flatMap { row -> wrapRow(row.filter { it.card in show }) })
-        val limit = minOf(maxRows, LAYOUT_ROWS)
+        var rows = trimEnd(slots(d, portrait).flatMap { row -> wrapRow(row.filter { it.card in show }, portrait) })
+        val limit = minOf(maxRows, layoutRows(portrait))
         val placed = rows.flatten().map { it.card }.toSet()
         shown(d).filter { it !in placed }.forEach { card ->
-            rows = place(rows, card, limit) ?: (rows + listOf(listOf(Tile(card, card.span))))
+            rows = place(rows, card, limit, portrait) ?: (rows + listOf(listOf(Tile(card, defaultSpan(card, portrait)))))
         }
         return if (fits(rows, maxOf(limit, rows.size))) rows else flat(rows)
     }
@@ -318,26 +348,26 @@ object CardLayout {
      * 行を [fitRow] で縮め、最小の幅にしても 24 列に入らなければ、入らないカードを次の行へ折り返す。
      * アプリの編集ではこうならないが、Web の設定（/api/settings）からは送れてしまうため。空の行は空の行のまま返す。
      */
-    fun wrapRow(row: List<Tile>): List<List<Tile>> {
-        if (row.sumOf { it.card.min } <= COLUMNS) return listOf(fitRow(row))
+    fun wrapRow(row: List<Tile>, portrait: Boolean = false): List<List<Tile>> {
+        if (row.sumOf { minSpan(it.card, portrait) } <= COLUMNS) return listOf(fitRow(row, COLUMNS, portrait))
         val out = mutableListOf<MutableList<Tile>>(mutableListOf())
         var used = 0
         row.forEach { t ->
-            if (out.last().isNotEmpty() && used + t.card.min > COLUMNS) {
+            if (out.last().isNotEmpty() && used + minSpan(t.card, portrait) > COLUMNS) {
                 out += mutableListOf<Tile>()
                 used = 0
             }
             out.last() += t
-            used += t.card.min
+            used += minSpan(t.card, portrait)
         }
-        return out.map { fitRow(it) }
+        return out.map { fitRow(it, COLUMNS, portrait) }
     }
 
     /** 行の合計が [cap] 列を超えていれば、最小の幅より広いカードを広い順に 1 列ずつ縮める（最小の合計が超えるならそのまま）。 */
-    private fun fitRow(row: List<Tile>, cap: Int = COLUMNS): List<Tile> {
+    private fun fitRow(row: List<Tile>, cap: Int = COLUMNS, portrait: Boolean = false): List<Tile> {
         val spans = row.map { it.span }.toMutableList()
         while (spans.sum() > cap) {
-            val i = spans.indices.filter { spans[it] > row[it].card.min }.maxByOrNull { spans[it] - row[it].card.min } ?: break
+            val i = spans.indices.filter { spans[it] > minSpan(row[it].card, portrait) }.maxByOrNull { spans[it] - minSpan(row[it].card, portrait) } ?: break
             spans[i]--
         }
         return row.mapIndexed { i, t -> t.copy(span = spans[i]) }
@@ -350,16 +380,18 @@ object CardLayout {
      * 3. 同じ行のほかのカードを最小の幅まで縮めれば入る行のうち、いちばん余裕のある行へ（[squeeze]）
      * 縦に伸ばしたカードの列は使えない。入れた結果の位置が成り立たない候補は飛ばす。
      */
-    fun place(rows: List<List<Tile>>, card: Card, limit: Int): List<List<Tile>>? {
+    fun place(rows: List<List<Tile>>, card: Card, limit: Int, portrait: Boolean = false): List<List<Tile>>? {
+        val want = defaultSpan(card, portrait)
+        val min = minSpan(card, portrait)
         fun free(r: Int) = capacity(rows, r) - rows[r].sumOf { it.span }
-        fun slack(r: Int) = capacity(rows, r) - rows[r].sumOf { it.card.min }
+        fun slack(r: Int) = capacity(rows, r) - rows[r].sumOf { minSpan(it.card, portrait) }
         fun with(index: Int, row: List<Tile>) = rows.toMutableList().also { it[index] = row }
 
         val candidates = sequence {
-            rows.indices.filter { free(it) >= card.span }.forEach { yield(with(it, rows[it] + Tile(card, card.span))) }
-            if (rows.size < limit) yield(rows + listOf(listOf(Tile(card, card.span))))
-            rows.indices.filter { slack(it) >= card.min }.sortedByDescending { slack(it) }
-                .forEach { yield(with(it, squeeze(rows[it], card, cap = capacity(rows, it)))) }
+            rows.indices.filter { free(it) >= want }.forEach { yield(with(it, rows[it] + Tile(card, want))) }
+            if (rows.size < limit) yield(rows + listOf(listOf(Tile(card, want))))
+            rows.indices.filter { slack(it) >= min }.sortedByDescending { slack(it) }
+                .forEach { yield(with(it, squeeze(rows[it], card, want = want, cap = capacity(rows, it), portrait = portrait))) }
         }
         return candidates.firstOrNull { fits(it, maxOf(limit, rows.size)) }
     }
@@ -372,23 +404,24 @@ object CardLayout {
     private fun squeeze(
         row: List<Tile>,
         card: Card,
-        want: Int = card.span,
+        portrait: Boolean = false,
+        want: Int = defaultSpan(card, portrait),
         at: Int = row.size,
         height: Int = 1,
         cap: Int = COLUMNS,
     ): List<Tile> {
         val spans = row.map { it.span }.toMutableList()
-        fun excess(i: Int) = spans[i] - row[i].card.min
+        fun excess(i: Int) = spans[i] - minSpan(row[i].card, portrait)
         fun widest() = spans.indices.maxByOrNull(::excess)
-        while (cap - spans.sum() < card.min) spans[widest()!!]--
-        var span = card.min
+        while (cap - spans.sum() < minSpan(card, portrait)) spans[widest()!!]--
+        var span = minSpan(card, portrait)
         while (span < want) {
             if (cap - spans.sum() - span > 0) {
                 span++
                 continue
             }
             val i = widest() ?: break
-            if (excess(i) <= span - card.min + 1) break
+            if (excess(i) <= span - minSpan(card, portrait) + 1) break
             spans[i]--
             span++
         }
@@ -401,7 +434,7 @@ object CardLayout {
      * 今の幅のまま入れ、空きが足りなければ行きの行のカードを最小の幅まで縮める。高さが下の行とぶつかるなら 1 行にする。
      * どうしても入らなければ null。
      */
-    private fun putAt(rows: List<List<Tile>>, tile: Tile, toRow: Int, toIndex: Int, limit: Int): List<List<Tile>>? {
+    private fun putAt(rows: List<List<Tile>>, tile: Tile, toRow: Int, toIndex: Int, limit: Int, portrait: Boolean = false): List<List<Tile>>? {
         val grid = MutableList(maxOf(rows.size, toRow + 1)) { rows.getOrElse(it) { emptyList() } }
         val target = grid[toRow]
         val at = toIndex.coerceIn(0, target.size)
@@ -409,7 +442,8 @@ object CardLayout {
         fun attempt(t: Tile): List<List<Tile>>? {
             val row = when {
                 cap - target.sumOf { it.span } >= t.span -> target.toMutableList().also { it.add(at, t) }
-                cap - target.sumOf { it.card.min } >= t.card.min -> squeeze(target, t.card, t.span, at, t.height, cap)
+                cap - target.sumOf { minSpan(it.card, portrait) } >= minSpan(t.card, portrait) ->
+                    squeeze(target, t.card, portrait, t.span, at, t.height, cap)
                 else -> return null
             }
             return trimEnd(grid.toMutableList().also { it[toRow] = row }).takeIf { fits(it, limit) }
@@ -432,6 +466,7 @@ object CardLayout {
         toRow: Int,
         toIndex: Int,
         limit: Int = LAYOUT_ROWS,
+        portrait: Boolean = false,
     ): List<List<Tile>>? {
         val grid = rows.toMutableList()
         val tile = grid[fromRow][fromIndex]
@@ -439,14 +474,14 @@ object CardLayout {
         if (toRow == fromRow) {
             val row = grid[toRow].toMutableList().also { it.add(toIndex.coerceIn(0, it.size), tile) }
             val next = trimEnd(grid.also { it[toRow] = row })
-            return next.takeIf { fits(it, limit) } ?: putAt(remove(rows, fromRow, fromIndex), tile.copy(height = 1), toRow, toIndex, limit)
+            return next.takeIf { fits(it, limit) } ?: putAt(remove(rows, fromRow, fromIndex), tile.copy(height = 1), toRow, toIndex, limit, portrait)
         }
-        return putAt(grid, tile, toRow, toIndex, limit)
+        return putAt(grid, tile, toRow, toIndex, limit, portrait)
     }
 
     /** 設定画面で、使っていないカード [card] を行 [toRow] の [toIndex] 番目へ足す（元の幅で。足りなければほかを縮める）。入らなければ null。 */
-    fun insert(rows: List<List<Tile>>, card: Card, toRow: Int, toIndex: Int, limit: Int = LAYOUT_ROWS): List<List<Tile>>? =
-        putAt(rows, Tile(card, card.span), toRow, toIndex, limit)
+    fun insert(rows: List<List<Tile>>, card: Card, toRow: Int, toIndex: Int, limit: Int = LAYOUT_ROWS, portrait: Boolean = false): List<List<Tile>>? =
+        putAt(rows, Tile(card, defaultSpan(card, portrait)), toRow, toIndex, limit, portrait)
 
     /** 設定画面で、行 [r] の [index] 番目のカードを外す（その分は空く）。 */
     fun remove(rows: List<List<Tile>>, r: Int, index: Int): List<List<Tile>> =
@@ -458,30 +493,30 @@ object CardLayout {
      * 左へ: 自分を最小の幅まで縮め、その分を右隣へ渡す（右端のカードなら空きになる）。
      * 縦に伸ばしたカードがあって位置が成り立たなくなるなら、成り立つ所までにとどめる。
      */
-    fun resize(rows: List<List<Tile>>, r: Int, index: Int, delta: Int, limit: Int = LAYOUT_ROWS): List<List<Tile>> {
+    fun resize(rows: List<List<Tile>>, r: Int, index: Int, delta: Int, limit: Int = LAYOUT_ROWS, portrait: Boolean = false): List<List<Tile>> {
         var step = delta
         while (step != 0) {
-            val next = rows.toMutableList().also { it[r] = resizeRow(rows[r], index, step) }
+            val next = rows.toMutableList().also { it[r] = resizeRow(rows[r], index, step, portrait) }
             if (fits(next, limit)) return next
             step -= Integer.signum(step)
         }
         return rows
     }
 
-    private fun resizeRow(row: List<Tile>, index: Int, delta: Int): List<Tile> {
+    private fun resizeRow(row: List<Tile>, index: Int, delta: Int, portrait: Boolean = false): List<Tile> {
         val spans = row.map { it.span }.toMutableList()
         val next = index + 1
         if (delta > 0) {
             var grow = delta
             if (next < row.size) {
-                val take = minOf(grow, spans[next] - row[next].card.min).coerceAtLeast(0)
+                val take = minOf(grow, spans[next] - minSpan(row[next].card, portrait)).coerceAtLeast(0)
                 spans[next] -= take
                 spans[index] += take
                 grow -= take
             }
             spans[index] += minOf(grow, (COLUMNS - spans.sum()).coerceAtLeast(0))
         } else if (delta < 0) {
-            val shrink = minOf(-delta, spans[index] - row[index].card.min).coerceAtLeast(0)
+            val shrink = minOf(-delta, spans[index] - minSpan(row[index].card, portrait)).coerceAtLeast(0)
             spans[index] -= shrink
             if (next < row.size) spans[next] += shrink
         }
@@ -491,6 +526,10 @@ object CardLayout {
     /** 設定画面の「カードの配置」に出す並び（横向き）。自動のときは自動の並びを、そのまま幅つきで見せる。 */
     fun editorRows(d: DisplayConfig, area: Area): List<List<Tile>> =
         if (d.cardLayout.isEmpty()) autoRows(d, compact = false, maxRows = maxRows(area)) else arranged(d, rowLimit(d, area))
+
+    /** 設定画面の「縦向き」の配置。自動のときは 2 列の自動の並び（[compactSpan]）を、そのまま幅つきで見せる。 */
+    fun editorRowsPortrait(d: DisplayConfig): List<List<Tile>> =
+        if (d.cardLayoutPortrait.isEmpty()) tiles(pack(shown(d).map { it to compactSpan(it) })) else arranged(d, PORTRAIT_ROWS, portrait = true)
 
     data class Fit(val fits: Boolean, val rows: Int, val maxRows: Int, val compact: Boolean)
 
@@ -520,6 +559,27 @@ object CardLayout {
      * 縦向き・幅の狭い端末では収まるかを問わない（縦にスクロールする）。入らないカードは最後の行に足しておく。
      */
     fun adjust(before: DisplayConfig, after: DisplayConfig, area: Area): Adjusted {
+        val r = adjustLandscape(before, after, area)
+        return r.copy(display = adjustPortrait(r.display))
+    }
+
+    /**
+     * 縦用の配置（[DisplayConfig.cardLayoutPortrait]）を、表示するカードに合わせる。非表示のカードを抜き、増えたカードは [place] で入れる。
+     * 縦向きは縦にスクロールできるので、入らなければ最後に行を足し、追加を止めない。縦用の配置が無い（自動）ならそのまま。
+     */
+    private fun adjustPortrait(d: DisplayConfig): DisplayConfig {
+        if (d.cardLayoutPortrait.isEmpty()) return d
+        val show = shown(d).toSet()
+        var rows = trimEnd(slots(d, true).flatMap { row -> wrapRow(row.filter { it.card in show }, true) })
+        if (!fits(rows, maxOf(PORTRAIT_ROWS, rows.size))) rows = flat(rows)
+        val placed = rows.flatten().map { it.card }.toSet()
+        shown(d).filter { it !in placed }.forEach { card ->
+            rows = place(rows, card, PORTRAIT_ROWS, true) ?: (rows + listOf(listOf(Tile(card, defaultSpan(card, true)))))
+        }
+        return d.copy(cardLayoutPortrait = toSlots(rows))
+    }
+
+    private fun adjustLandscape(before: DisplayConfig, after: DisplayConfig, area: Area): Adjusted {
         val compact = isCompact(area.screenWidthDp, area.screenHeightDp)
         val added = shown(after) - shown(before).toSet()
         if (after.cardLayout.isEmpty() && (added.isEmpty() || fit(after, area).fits)) return Adjusted(after, null)

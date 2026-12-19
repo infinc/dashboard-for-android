@@ -74,12 +74,16 @@ class AppGraph private constructor(context: Context) {
     val crypto = CryptoRepository(http, config)
     val holidays = HolidayRepository(this.context, http)
     val photos = PhotoRepository(config)
+    val camera = app.dashboard.data.CameraRepository(http)
     val lyrics = LyricsRepository(this.context, http) { config.get().spotify.saveLyrics }
     val rain = RainForecast(http)
     val flights = FlightRepository(http)
     val ships = ShipStream(config, scope)
     val github = GithubRepository(http, config)
+    val home = app.dashboard.data.HomeRepository(http, config)
     val todos = TodoRepository(this.context)
+    /** プライバシーモード（フッターの目のボタン・リモコン）。 */
+    val privacy = app.dashboard.data.PrivacyState(this.context)
     val updater = AppUpdater(this.context, http, BuildConfig.VERSION_LABEL)
 
     val auth = Auth(config)
@@ -87,6 +91,9 @@ class AppGraph private constructor(context: Context) {
     val notices = NoticePlayer(this.context, config)
 
     /** 外から届いた通知（POST /api/notify）。ダッシュボードの画面が受け取ってバナーと音を出す。画面が無いときは捨てる。 */
+    /** スマホ向けリモコンからの操作（タイマー）と、画面が公開するタイマーの状態。 */
+    val remoteCommands = kotlinx.coroutines.flow.MutableSharedFlow<app.dashboard.data.RemoteCommand>(extraBufferCapacity = 8)
+    val remoteTimer = kotlinx.coroutines.flow.MutableStateFlow(app.dashboard.data.RemoteTimer())
     val externalNotices = kotlinx.coroutines.flow.MutableSharedFlow<app.dashboard.data.ExternalNotice>(extraBufferCapacity = 8)
     /** 自作カード。しきい値の通知は外からの通知と同じ受け口（画面がバナーと音を出す）。 */
     val widgets = WidgetRepository(this.context.filesDir, http, { config.get() }, scope, { externalNotices.tryEmit(it) })
@@ -113,6 +120,7 @@ class AppGraph private constructor(context: Context) {
         photos = photos.state,
         crypto = crypto.state,
         github = github.state,
+        home = home.state,
         health = healthRepo.state,
         widgets = widgets.state,
         config = config.get().toPublic(),
@@ -141,6 +149,7 @@ class AppGraph private constructor(context: Context) {
                 crypto.state.let { h("暗号通貨", "Crypto", d.showCrypto, it.fetchedAt, it.lastError) },
                 photos.state.let { h("写真", "Photos", d.showPhotos && c.photos.enabled, it.fetchedAt, it.lastError) },
                 github.state.let { h("GitHub", "GitHub", d.showGithub, it.fetchedAt, it.lastError) },
+                home.state.let { h("スマートホーム", "Smart home", d.showHome && home.active(), it.fetchedAt, it.lastError) },
                 healthRepo.state.let { h("空気・体調", "Air & health", d.showHealth, it.fetchedAt, it.lastError) },
             ) + WIDGET_IDS.mapIndexed { i, id ->
                 val def = c.widgets.def(id)

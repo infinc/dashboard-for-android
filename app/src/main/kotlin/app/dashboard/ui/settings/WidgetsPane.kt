@@ -392,7 +392,69 @@ internal fun WidgetsPane(
     }
 
     TestField(graph, w) { set(it) }
+    ShareField(w) { set(it) }
     WidgetStatus(graph, config, w, display, index)
+}
+
+/**
+ * 共有。書き出しはクリップボードへ（ヘッダー・トークン・監視する先は含まない）、取り込みはクリップボードから。
+ * 取り込んだものは下書きに入るだけ（「全て保存」で保存する）。
+ */
+@Composable
+private fun ShareField(w: WidgetDraft, onChange: (WidgetDraft) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var message by remember(w.id) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var exported by remember(w.id) { mutableStateOf("") }
+    var confirmImport by remember(w.id) { mutableStateOf<String?>(null) }
+    fun clipboard() = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    Field(
+        L("共有", "Share"),
+        L(
+            "カードの作り方（取得先・値の場所・見せ方・しきい値）を文にして、ほかの人に渡せます。ヘッダー・外から送るトークン・監視する先は含まれません。",
+            "Share how a card is built (source, value path, look, thresholds) as text. Headers, push tokens and monitor targets are never included.",
+        ),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionButton(L("書き出す（コピー）", "Export (copy)"), {
+                val out = app.dashboard.data.WidgetShare.export(WidgetSanitize.def(w.toDef()))
+                clipboard().setPrimaryClip(android.content.ClipData.newPlainText("dashboard-widget", out.text))
+                exported = out.text
+                message = (L("クリップボードにコピーしました。", "Copied to the clipboard.") +
+                    if (out.urlTrimmed) L(" URL の ? 以降は含めていません（API キーが入りがちなため）。", " The part of the URL after ? was left out (it often holds API keys).") else "") to true
+            })
+            ActionButton(L("クリップボードから取り込む", "Import from clipboard"), {
+                val text = clipboard().primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                if (text.isBlank()) message = L("クリップボードが空です", "The clipboard is empty") to false
+                else confirmImport = text
+            })
+        }
+        if (exported.isNotEmpty()) {
+            SelectionContainer {
+                Text(exported, color = Wd.Text2, fontSize = 11.tu, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+        message?.let { (m, ok) -> StatusText(m, if (ok) Wd.Green else Wd.Red) }
+    }
+    confirmImport?.let { text ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmImport = null },
+            title = { Text(L("取り込みます", "Import")) },
+            text = { Text(L("いまの下書き（${w.title.ifBlank { WidgetDef.defaultLabel(w.id) }}）を置き換えます。「全て保存」を押すまで保存はされません。", "This replaces the current draft. Nothing is saved until you press Save all.")) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmImport = null
+                    try {
+                        val def = app.dashboard.data.WidgetShare.import(text, w.id)
+                        onChange(WidgetDraft.of(def))
+                        message = L("取り込みました。「試しに取得」で確かめてから「全て保存」を押してください。", "Imported. Check it with \"Try fetching\", then press Save all.") to true
+                    } catch (e: app.dashboard.data.WidgetShare.ShareException) {
+                        message = L("取り込めません: ", "Can't import: ") + e.message to false
+                    }
+                }) { Text(L("取り込む", "Import")) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmImport = null }) { Text(L("キャンセル", "Cancel")) } },
+        )
+    }
 }
 
 @Composable

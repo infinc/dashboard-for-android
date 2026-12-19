@@ -47,8 +47,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -66,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dashboard.data.CardLayout
 import app.dashboard.data.toPublic
 import app.dashboard.i18n.L
+import app.dashboard.ui.common.WdCard
 import app.dashboard.ui.common.WdIcons
 import app.dashboard.ui.common.setCovered
 import app.dashboard.ui.theme.Wd
@@ -78,7 +81,7 @@ private typealias Slot = CardLayout.Card
 private val GAP = CardLayout.GAP_DP.dp
 
 @Composable
-fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBrowser: () -> Unit) {
+fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBrowser: (String) -> Unit) {
     val config by vm.config.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
@@ -95,12 +98,15 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
     val radar by vm.radar.collectAsStateWithLifecycle()
     val rainAnim by vm.rainAnim.collectAsStateWithLifecycle()
     val photo by vm.photo.collectAsStateWithLifecycle()
+    val cameraFrames by vm.cameraFrames.collectAsStateWithLifecycle()
+    val cameraErrors by vm.cameraErrors.collectAsStateWithLifecycle()
     val flightFrame by vm.flightMap.frame.collectAsStateWithLifecycle()
     val flights by vm.flights.state.collectAsStateWithLifecycle()
     val shipFrame by vm.shipMap.frame.collectAsStateWithLifecycle()
     val ships by vm.ships.collectAsStateWithLifecycle()
     val shipStatus by vm.shipStatus.collectAsStateWithLifecycle()
     val todos by vm.todos.collectAsStateWithLifecycle()
+    val quakeAlert by vm.quakeAlert.collectAsStateWithLifecycle()
     val updateState by vm.graph.updater.state.collectAsStateWithLifecycle()
     val updateDialog by vm.graph.updater.dialogOpen.collectAsStateWithLifecycle()
     val whatsNew by vm.graph.updater.whatsNew.collectAsStateWithLifecycle()
@@ -118,22 +124,25 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
     var shipFull by remember { mutableStateOf(false) }
     /** 履歴のグラフを画面いっぱいに出している自作カード（w1〜w4）。 */
     var widgetFull by remember { mutableStateOf<String?>(null) }
+    /** ニュースの全画面リーダーで最初に出す記事の番号（開いていなければ null）。 */
+    var newsFull by remember { mutableStateOf<Int?>(null) }
     /** 写真のスクリーンセーバー（写真カードの長押し）。「暗くしない」は無いので fullscreen には数えない。 */
     var photoFull by remember { mutableStateOf(false) }
+    var cameraFull by remember { mutableStateOf<String?>(null) }
     /** 進路図を画面いっぱいに出している台風の識別子。 */
     var typhoonId by remember { mutableStateOf<String?>(null) }
     /** 最後に開いた台風（進路図を閉じるまで、台風が一覧から消えても同じものを出し続ける）。 */
     var typhoonShown by remember { mutableStateOf<app.dashboard.data.TyphoonInfo?>(null) }
     val keepAwake by vm.keepAwake.collectAsStateWithLifecycle()
     // 全画面の間だけ「画面を暗くしない」を効かせる（MainActivity が holdAwake を見る。閉じたら無操作の減光に戻る）
-    val fullscreen = nowPlaying || bigClock || radarFull || cryptoFull || flightFull || shipFull || widgetFull != null
+    val fullscreen = nowPlaying || bigClock || radarFull || cryptoFull || flightFull || shipFull || widgetFull != null || newsFull != null
     LaunchedEffect(fullscreen) { vm.setFullscreenOpen(fullscreen) }
 
     // 地点の名前は設定の言語で（英語の名前を持たない古い設定では、気象庁の市町村の英語名）
     val weather = s?.weather?.let { w -> w.copy(placeName = config.location.displayName(s.disaster.areaNameEn)) }
 
     @Composable
-    fun Card(slot: Slot, modifier: Modifier) {
+    fun CardBody(slot: Slot, modifier: Modifier) {
         when (slot) {
             Slot.CLOCK -> ClockCard(now, config.units, d, weather, s?.deviceTimezone, { bigClock = true }, modifier)
             Slot.WEATHER -> WeatherCard(weather, d, config.units, now, modifier)
@@ -144,9 +153,9 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
                 s?.spotify, config.spotify.enabled, !config.spotify.refreshToken.isNullOrBlank(), d, album, now,
                 vm::spotifyControl, { nowPlaying = true }, modifier,
             )
-            Slot.WIFI -> WifiCard(s?.wifi, s?.deviceStats, rssi, d.wifiShowGlobe, modifier)
+            Slot.WIFI -> WifiCard(s?.wifi, s?.deviceStats, rssi, d.wifiShowGlobe, d.globeFps, modifier)
             Slot.STATS -> StatsCard(s?.deviceStats, cpu, modifier)
-            Slot.NEWS -> NewsCard(s?.feed, config.feed.enabled, now, modifier)
+            Slot.NEWS -> NewsCard(s?.feed, config.feed.enabled, now, { newsFull = it }, modifier)
             Slot.DAILY -> DailyCard(s?.weather, modifier)
             Slot.TIMER -> TimerCard(timer, now, vm::pickTimer, vm::startTimer, vm::resetTimer, modifier)
             Slot.WORD -> WordCard(now, modifier)
@@ -159,6 +168,7 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
             Slot.TODAY -> TodayCard(s?.today, now, d.todayShowEvent, modifier)
             Slot.STOCKS -> StocksCard(s?.stocks, config.stocks.range, now, modifier)
             Slot.CALCULATOR -> CalculatorCard(modifier)
+            Slot.CAMERA -> CameraCard(config.camera.items, cameraFrames, cameraErrors, now, { cameraFull = it }, modifier)
             Slot.PHOTOS -> PhotoCard(photo, s?.photos, config.photos, vm::nextPhoto, { photoFull = true }, modifier)
             Slot.CRYPTO -> CryptoCard(s?.crypto, config.crypto, now, vm::stepCryptoRange, { cryptoFull = true }, modifier)
             Slot.FLIGHTS -> FlightCard(
@@ -170,11 +180,68 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
             Slot.GITHUB -> GithubCard(s?.github, remember(config.github) { config.toPublic().github }, now, modifier)
             Slot.TODO -> TodoCard(todos, vm::addTodo, vm::doneTodo, modifier)
             Slot.HEALTH -> HealthCard(s?.health, now, modifier)
+            Slot.LORE -> LoreCard(now, modifier)
+            Slot.HOME -> HomeCard(s?.home, remember(config.home) { config.toPublic().home }, now, modifier)
+            Slot.QUOTE -> QuoteCard(now, modifier)
             Slot.WIDGET1, Slot.WIDGET2, Slot.WIDGET3, Slot.WIDGET4 -> {
                 val id = "w" + slot.name.removePrefix("WIDGET")
                 WidgetCard(config.widgets.def(id), s?.widgets?.of(id), config.widgets.pushEnabled, now, { widgetFull = id }, modifier)
             }
         }
+    }
+
+    val privacyOn by vm.privacy.collectAsStateWithLifecycle()
+    var qrOpen by remember { mutableStateOf(false) }
+    val (voice, voicePress) = rememberVoice(
+        onResult = { vm.voiceCommand(it) },
+        onProblem = { vm.showToast(L("声の操作", "Voice"), it, false) },
+    )
+    // 声での「全画面を開く・閉じる」。伏せているカードは開かない
+    LaunchedEffect(Unit) {
+        vm.openRequests.collect { card ->
+            if (card == "close") {
+                radarFull = false; cryptoFull = false; flightFull = false; shipFull = false
+                photoFull = false; cameraFull = null; newsFull = null; widgetFull = null; bigClock = false
+            } else if (!(vm.graph.privacy.covers(CardLayout.Card.valueOf(card), vm.graph.config.get().display))) {
+                when (card) {
+                    "RADAR" -> radarFull = true
+                    "CRYPTO" -> cryptoFull = true
+                    "FLIGHTS" -> flightFull = true
+                    "SHIPS" -> shipFull = true
+                    "PHOTOS" -> photoFull = true
+                    "CAMERA" -> cameraFull = vm.graph.config.get().camera.items.firstOrNull { it.url.isNotEmpty() }?.id
+                    "NEWS" -> newsFull = 0
+                }
+            }
+        }
+    }
+    val collage by vm.collage.collectAsStateWithLifecycle()
+
+    /** プライバシーモード中は、伏せる設定のカードに見出しと「非表示中」だけを出す。 */
+    @Composable
+    fun Card(slot: Slot, modifier: Modifier) {
+        when {
+            privacyOn && slot.name in d.privacyCards -> PrivateCard(slot.label, modifier)
+            // ぼかす（API 31 未満はぼかせないので、全部伏せる）
+            privacyOn && slot.name in d.privacyMasked ->
+                if (android.os.Build.VERSION.SDK_INT >= 31) CardBody(slot, modifier.blur(18.dp)) else PrivateCard(slot.label, modifier)
+            else -> CardBody(slot, modifier)
+        }
+    }
+
+    // 伏せる（ぼかす）カードの全画面は開かない・開いていたら閉じる（全画面は伏せずに全部映ってしまうため）
+    LaunchedEffect(privacyOn, d.privacyCards, d.privacyMasked) {
+        if (!privacyOn) return@LaunchedEffect
+        fun covered(name: String) = name in d.privacyCards || name in d.privacyMasked
+        if (covered("RADAR")) radarFull = false
+        if (covered("CRYPTO")) cryptoFull = false
+        if (covered("FLIGHTS")) flightFull = false
+        if (covered("SHIPS")) shipFull = false
+        if (covered("PHOTOS")) photoFull = false
+        if (covered("CAMERA")) cameraFull = null
+        if (covered("NEWS")) newsFull = null
+        // 自作カードの全画面は、自作カード 4 枚のどれかを伏せていれば閉じる
+        if (listOf("WIDGET1", "WIDGET2", "WIDGET3", "WIDGET4").any { covered(it) }) widgetFull = null
     }
 
     // Spotify の全画面の「焼き付き防止」で一時的に選んだ値（null は設定のまま）。全画面を閉じたら設定に戻す
@@ -184,7 +251,7 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
     val shift = burnInShift(d.burnInShiftEnabled || fullShiftOn)
     val cardShift = if (d.burnInShiftEnabled) shift else IntOffset.Zero
     // 全画面の間もずらすかは設定で選ぶ（オフなら全画面の層だけ 0 に戻す。下のカードはずらし続ける）
-    val anyFull = fullscreen || photoFull || typhoonId != null
+    val anyFull = fullscreen || photoFull || cameraFull != null || typhoonId != null
     DisposableEffect(anyFull) {
         setCovered("fullscreen", anyFull)
         onDispose { setCovered("fullscreen", false) }
@@ -199,8 +266,12 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
         wallpaper?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         // 焼き付き防止のずらし。カードとフッターには常に、全画面（Spotify・時刻・雨雲レーダー・写真など）には設定で許したときだけ
         Box(Modifier.fillMaxSize().offset { cardShift }) {
+            // 天気に合わせた背景の動き（カードの下。カードは透けるので見える）
+            WeatherFx(fxFor(d.weatherFx, weather?.current?.weatherCode, weather?.current?.isDay ?: true), d.weatherFxLevel)
             Column(Modifier.fillMaxSize()) {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(GAP)) {
+                // カードの面は 1 枚の絵として持つ（Offscreen）。ハムスターなどが動くたびに、全部のカードを描き直さずに済む。
+                // カードの中身が変わったとき（1 秒ごとの時計など）だけ、この面を描き直す
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.padding(GAP)) {
                     val area = CardLayout.Area(maxHeight.value.toInt(), screen.screenWidthDp, screen.screenHeightDp)
                     // 設定画面が「カードを増やしても収まるか」を判定するときに、この実測の高さを使う
                     SideEffect { CardLayout.measured = area }
@@ -234,10 +305,10 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
                     }
                     if (rowHeight > fit) Box(Modifier.verticalScroll(rememberScrollState())) { body() } else body()
                 }
-                Footer(credits(d), now, s?.serverTime ?: 0L, refreshing, overflow, vm::refreshAll, onOpenSettings, onOpenBrowser, vm.graph.presets.list(config), vm::switchPreset, updateState.hasUpdate, vm.graph.updater::showDialog)
+                Footer(credits(d), now, s?.serverTime ?: 0L, refreshing, overflow, vm::refreshAll, onOpenSettings, { onOpenBrowser("") }, vm.graph.presets.list(config), vm::switchPreset, privacyOn, vm::togglePrivacy, updateState.hasUpdate, vm.graph.updater::showDialog, if (config.lan.enabled && vm.graph.settings.lanSettingsUrl() != null) ({ qrOpen = true }) else null, if (d.voiceEnabled) voicePress else null, voice.listening)
             }
 
-            if (d.showHamster) Hamster(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp))
+            if (d.showHamster) Hamster(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp), d.hamsterFps)
         }
 
         Box(Modifier.fillMaxSize().offset { fullShift }) {
@@ -263,6 +334,11 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
                 var shownId by remember { mutableStateOf("w1") }
                 widgetFull?.let { shownId = it }
                 WidgetScreen(config.widgets.def(shownId), s?.widgets?.of(shownId), now, keepAwake, vm::setKeepAwake, onBack = { widgetFull = null })
+            }
+            AnimatedVisibility(newsFull != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200))) {
+                var start by remember { mutableStateOf(0) }
+                newsFull?.let { start = it }
+                NewsScreen(s?.feed?.items.orEmpty(), config.feed, start, keepAwake, vm::setKeepAwake, { newsFull = null; onOpenBrowser(it) }, onBack = { newsFull = null })
             }
             AnimatedVisibility(cryptoFull, enter = fadeIn(tween(250)), exit = fadeOut(tween(200))) {
                 CryptoScreen(s?.crypto, config.crypto, now, keepAwake, vm::setKeepAwake, vm::cryptoDetail, onBack = { cryptoFull = false })
@@ -301,7 +377,11 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
                 )
             }
             AnimatedVisibility(photoFull, enter = fadeIn(tween(250)), exit = fadeOut(tween(200))) {
-                PhotoScreen(photo, onBack = { photoFull = false })
+                PhotoScreen(photo, collage, config.photos.screensaverStyle, config.photos.intervalSec, if (config.photos.screensaverStyle == "clock") now else 0L, config.units, d, s?.weather, onBack = { photoFull = false })
+            }
+            AnimatedVisibility(cameraFull != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200))) {
+                val id = cameraFull
+                CameraScreen(config.camera.items.firstOrNull { it.id == id }, id?.let { cameraFrames[it] }, id?.let { cameraErrors[it] }, onBack = { cameraFull = null })
             }
             AnimatedVisibility(typhoonId != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200))) {
                 // 発表が更新されたら新しい方を渡す（進路図を取り直す）
@@ -330,6 +410,14 @@ fun DashboardScreen(vm: DashboardViewModel, onOpenSettings: () -> Unit, onOpenBr
             }
         }
 
+        // 強い揺れの警報。通知より上、更新の案内より下
+        AnimatedVisibility(quakeAlert != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
+            var shown by remember { mutableStateOf(quakeAlert) }
+            quakeAlert?.let { shown = it }
+            shown?.let { QuakeAlertScreen(it, s?.disaster?.quakes?.firstOrNull(), vm::dismissQuakeAlert) }
+        }
+
+        if (qrOpen) vm.graph.settings.lanSettingsUrl()?.let { QrDialog(it) { qrOpen = false } }
         // アプリの更新の案内（起動時・フッターのボタン）。全画面・通知より上
         AnimatedVisibility(updateDialog, enter = fadeIn(tween(200)), exit = fadeOut(tween(150))) {
             UpdateDialog(vm.graph)
@@ -409,8 +497,13 @@ private fun Footer(
     onBrowse: () -> Unit,
     presets: app.dashboard.data.PresetsConfig,
     onPreset: (String) -> Unit,
+    privacyOn: Boolean,
+    onPrivacy: () -> Unit,
     hasUpdate: Boolean,
     onUpdate: () -> Unit,
+    onQr: (() -> Unit)? = null,
+    onVoice: (() -> Unit)? = null,
+    listening: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = GAP, end = GAP, bottom = 8.dp),
@@ -430,11 +523,37 @@ private fun Footer(
             if (hasUpdate) FooterButton(WdIcons.Download, L("アップデート", "Update"), onUpdate, tint = app.dashboard.ui.theme.LocalAccent.current)
             FooterButton(WdIcons.Refresh, L("更新", "Refresh"), onRefresh, if (refreshing) Modifier.spinning() else Modifier)
             PresetButton(presets, onPreset)
+            // 声の操作をオンにしたときだけ。押して 1 文話す（聞いている間は色が付く）
+            if (onVoice != null) FooterButton(
+                WdIcons.Mic, if (listening) L("聞いています…（もう一度押すと止める）", "Listening… (press again to stop)") else L("声で操作（押して話す）", "Voice control (press and speak)"), onVoice,
+                tint = if (listening) app.dashboard.ui.theme.LocalAccent.current else Wd.Text,
+            )
+            // LAN 公開中だけ。設定・リモコンの URL をスマホでかざして開く
+            if (onQr != null) FooterButton(WdIcons.Qr, L("設定の QR コード", "Settings QR code"), onQr)
+            FooterButton(
+                if (privacyOn) WdIcons.EyeOff else WdIcons.Eye,
+                if (privacyOn) L("プライバシーモードを終える", "Turn privacy mode off") else L("プライバシーモード（予定・メモ・写真を伏せる）", "Privacy mode (hide agenda, memos, photos)"),
+                onPrivacy,
+                tint = if (privacyOn) app.dashboard.ui.theme.LocalAccent.current else Wd.Text,
+            )
             FooterButton(WdIcons.Gear, L("設定", "Settings"), onSettings)
             FooterButton(WdIcons.Browse, L("ブラウズ", "Browse"), onBrowse)
         }
         if (overflow) Text(L("カードが画面に収まりません（設定でカードを減らしてください）", "Cards don't fit on the screen (hide some cards in Settings)"), color = Wd.Amber, fontSize = 11.tu, maxLines = 1)
         Text(L("更新 ", "Updated ") + relative(updatedAt, now), color = Wd.Text3, fontSize = 11.tu)
+    }
+}
+
+/** プライバシーモードで中身を伏せたカード。 */
+@Composable
+private fun PrivateCard(title: String, modifier: Modifier) {
+    WdCard(title, modifier, note = L("非表示中", "Hidden")) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(WdIcons.EyeOff, null, tint = Wd.Text3, modifier = Modifier.size(28.dp))
+                Text(L("プライバシーモード中", "Privacy mode is on"), color = Wd.Text3, fontSize = 12.tu)
+            }
+        }
     }
 }
 

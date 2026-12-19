@@ -44,3 +44,15 @@ fun setCovered(by: String, on: Boolean) = covers.update { if (on) it + by else i
 suspend fun awaitUncovered() {
     if (covers.value.isNotEmpty()) covers.first { it.isEmpty() }
 }
+
+/**
+ * 画面を暗くしている間（誰も見ていない時間が長い）は、いつも動いている絵の刻みを 4 倍に伸ばして CPU を減らす。
+ * 描き直しのコマ数がそのまま CPU の使い方になる（[TICK_MS] の説明を参照）。
+ */
+@Volatile
+private var slowTick = false
+
+fun setSlowTick(on: Boolean) { slowTick = on }
+
+/** 絵の刻み [base]（[TICK_MS] の倍数）を、画面を暗くしている間は 4 倍にしたもの。 */
+fun tickEvery(base: Long): Long = if (slowTick) base * 4 else base

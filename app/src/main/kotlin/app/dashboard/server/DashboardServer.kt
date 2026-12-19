@@ -11,6 +11,15 @@ import app.dashboard.data.CardSlot
 import app.dashboard.data.DisplayConfig
 import app.dashboard.data.ExternalNotice
 import app.dashboard.data.NotifyApiPatch
+import app.dashboard.data.RemoteCommand
+import app.dashboard.data.RemotePreset
+import app.dashboard.data.RemotePresetRequest
+import app.dashboard.data.RemotePrivacyRequest
+import app.dashboard.data.RemoteState
+import app.dashboard.data.RemoteTimerRequest
+import app.dashboard.data.RemoteTimerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.dashboard.data.NotifyRequest
 import app.dashboard.data.SaveAllRequest
 import app.dashboard.data.Tones
@@ -65,6 +74,8 @@ class DashboardServer(private val graph: AppGraph) {
     private val notifyGate = NotifyGate()
     /** 自作カードへ送る口の門番（通知の口とは別に数える。センサーが 1 秒に 1 回送ってきても通知を止めないように）。 */
     private val widgetGate = NotifyGate(minIntervalMs = WIDGET_MIN_INTERVAL_MS)
+    /** Webhook の口ごとの門番（名前 → 門番）。まちがいの数も口ごとに数える。 */
+    private val hookGates = java.util.concurrent.ConcurrentHashMap<String, NotifyGate>()
 
     @Volatile
     var boundHost: String = LOOPBACK
@@ -140,6 +151,51 @@ class DashboardServer(private val graph: AppGraph) {
             get("/api/state") {
                 if (!authorized(call)) { unauthorized(call); return@get }
                 call.respond(graph.snapshot())
+            }
+
+            // スマホ向けリモコン（プリセット切り替え・タイマー・プライバシーモード）。設定と同じ PIN のセッションで守る
+            get("/remote") {
+                if (authorized(call)) serveAsset(call, "web/remote.html")
+                else serveAsset(call, "web/login.html", HttpStatusCode.Unauthorized)
+            }
+
+            get("/api/remote/state") {
+                if (!authorized(call)) { unauthorized(call); return@get }
+                call.respond(remoteState())
+            }
+
+            post("/api/remote/preset") {
+                if (!guardWrite(call)) return@post
+                val id = call.receive<RemotePresetRequest>().id
+                withContext(Dispatchers.IO) { graph.presets.switchTo(id) }
+                call.respond(remoteState())
+            }
+
+            post("/api/remote/timer") {
+                if (!guardWrite(call)) return@post
+                val req = call.receive<RemoteTimerRequest>()
+                // 画面（タイマーを持つ側）が動いていないと、指示を受ける者がいない
+                if (graph.remoteCommands.subscriptionCount.value == 0) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, ApiError("screen_off", L("タブレットの画面が動いていません", "The tablet screen isn't running")))
+                    return@post
+                }
+                when (req.action) {
+                    "start" -> graph.remoteCommands.emit(RemoteCommand.StartTimer(req.minutes.coerceIn(1, 600)))
+                    "stop" -> graph.remoteCommands.emit(RemoteCommand.StopTimer)
+                    else -> {
+                        call.respond(HttpStatusCode.BadRequest, ApiError("bad_request")); return@post
+                    }
+                }
+                // 画面が状態を公開するまで少し待つ
+                kotlinx.coroutines.delay(250)
+                call.respond(remoteState())
+            }
+
+            post("/api/remote/privacy") {
+                if (!guardWrite(call)) return@post
+                val on = call.receive<RemotePrivacyRequest>().on
+                if (on == null) graph.privacy.toggle() else graph.privacy.set(on)
+                call.respond(remoteState())
             }
 
             post("/api/login") {
@@ -258,6 +314,110 @@ class DashboardServer(private val graph: AppGraph) {
                 call.respond(graph.widgets.test(WidgetSanitize.def(body.def).copy(headerValue = body.def.headerValue?.takeIf { it.isNotBlank() })))
             }
 
+            /** カメラの一覧（パスワードは返さない）。 */
+            get("/api/camera/config") {
+                if (!authorized(call)) { unauthorized(call); return@get }
+                call.respond(graph.settings.cameraInfo())
+            }
+
+            post("/api/camera/config") {
+                if (!guardWrite(call)) return@post
+                call.respond(graph.settings.updateCamera(call.receive<app.dashboard.data.CameraPatch>()))
+            }
+
+            /** Webhook の口の一覧（トークンを含む。設定の画面だけが読む）。 */
+            get("/api/hooks/config") {
+                if (!authorized(call)) { unauthorized(call); return@get }
+                call.respond(graph.settings.hooksInfo())
+            }
+
+            post("/api/hooks/config") {
+                if (!guardWrite(call)) return@post
+                call.respond(graph.settings.updateHooks(call.receive<app.dashboard.data.HooksPatch>()))
+            }
+
+            /**
+             * 名前つきの Webhook。トークンは `Authorization: Bearer …`（IFTTT のようにヘッダーを付けられない相手のために
+             * `?token=` も受けるが、URL に残るので、できればヘッダーを使う）。CSRF の検査はしない（ブラウザは別のサイトからこのヘッダーを付けて送れない）。
+             * 本文は JSON（`{"value1": "…"}` など。通知の文は口のテンプレートか text・message・value1）か、ただの文字。
+             */
+            post("/api/hook/{name}") {
+                val name = call.parameters["name"].orEmpty()
+                val hooks = graph.config.get().hooks
+                val def = hooks.items.firstOrNull { it.name == name }
+                if (def == null) { call.respond(HttpStatusCode.NotFound, ApiError("unknown_hook")); return@post }
+                val gate = hookGates.getOrPut(name) { NotifyGate() }
+                val header = HookRouter.authHeader(call.request.headers["Authorization"], call.request.queryParameters["token"])
+                when (val r = gate.check(remoteAddress(call), header, true, def.token)) {
+                    NotifyGate.Result.Ok -> Unit
+                    NotifyGate.Result.Disabled -> { call.respond(HttpStatusCode.NotFound, ApiError("disabled")); return@post }
+                    NotifyGate.Result.BadToken -> { call.respond(HttpStatusCode.Unauthorized, ApiError("bad_token")); return@post }
+                    is NotifyGate.Result.Locked -> {
+                        call.response.headers.append("Retry-After", r.retryAfterSeconds.toString())
+                        call.respond(HttpStatusCode.TooManyRequests, ApiError("locked")); return@post
+                    }
+                    NotifyGate.Result.TooMany -> { call.respond(HttpStatusCode.TooManyRequests, ApiError("too_many")); return@post }
+                }
+                if (def.action in app.dashboard.data.HOOK_CONTROL_ACTIONS && !hooks.allowControl) {
+                    call.respond(HttpStatusCode.Forbidden, ApiError("control_disabled", L("操作もできる口が許されていません（設定の「Webhook」）", "Control hooks aren't allowed (Settings → Webhooks)")))
+                    return@post
+                }
+                val raw = call.receiveText()
+                if (raw.length > HookRouter.MAX_BODY) { call.respond(HttpStatusCode.PayloadTooLarge, ApiError("too_large")); return@post }
+                val input = HookRouter.parse(call.request.headers["Content-Type"], raw)
+                when (def.action) {
+                    "notify" -> {
+                        val text = HookRouter.notifyText(def.template, input)
+                        if (text.isEmpty()) { call.respond(HttpStatusCode.BadRequest, ApiError("empty_text")); return@post }
+                        val tone = graph.config.get().notifications.memoTone
+                        graph.externalNotices.tryEmit(ExternalNotice(HookRouter.notifyTitle(def.title, input) ?: L("お知らせ", "Notice"), text, tone))
+                    }
+                    "widget" -> {
+                        if (graph.config.get().widgets.def(def.target).source != "push") {
+                            call.respond(HttpStatusCode.Conflict, ApiError("not_push", L("このカードは「外から送る」になっていません", "This card isn't set to \"Pushed from outside\"")))
+                            return@post
+                        }
+                        val body = if (def.template.isNotBlank()) HookRouter.expand(def.template, input.fields, 300) else input.raw
+                        when (val pushed = graph.widgets.push(def.target, body)) {
+                            is WidgetPush.Value -> Unit
+                            is WidgetPush.Bad -> { call.respond(HttpStatusCode.BadRequest, ApiError("bad_value", pushed.reason)); return@post }
+                        }
+                    }
+                    "preset" -> {
+                        val id = def.target.ifBlank { input.fields["preset"].orEmpty() }
+                        if (graph.presets.list(graph.config.get()).items.none { it.id == id }) {
+                            call.respond(HttpStatusCode.NotFound, ApiError("unknown_preset")); return@post
+                        }
+                        withContext(Dispatchers.IO) { graph.presets.switchTo(id) }
+                    }
+                    "privacy" -> when (def.target) {
+                        "on" -> graph.privacy.set(true)
+                        "off" -> graph.privacy.set(false)
+                        else -> graph.privacy.toggle()
+                    }
+                }
+                call.respond(LoginResponse(ok = true))
+            }
+
+            /** 自作カードの共有（書き出し）。下書きのまま渡し、秘密を除いた JSON の文を返す。 */
+            post("/api/widgets/export") {
+                if (!guardWrite(call)) return@post
+                val body = call.receive<app.dashboard.data.WidgetExportRequest>()
+                call.respond(app.dashboard.data.WidgetShare.export(body.def))
+            }
+
+            /** 自作カードの共有（取り込み）。設定にはまだ入れず、直した設定を返す（画面が下書きに入れ、「全て保存」で保存する）。 */
+            post("/api/widgets/import") {
+                if (!guardWrite(call)) return@post
+                val body = call.receive<app.dashboard.data.WidgetImportRequest>()
+                if (body.id !in WIDGET_IDS) { call.respond(HttpStatusCode.NotFound, ApiError("unknown_widget")); return@post }
+                try {
+                    call.respond(app.dashboard.data.WidgetImportResult(app.dashboard.data.WidgetShare.import(body.text, body.id)))
+                } catch (e: app.dashboard.data.WidgetShare.ShareException) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("bad_share", e.message))
+                }
+            }
+
             /**
              * 自作カードへ値を送る（`/api/widgets/w1` など）。[NotifyGate] と同じく `Authorization: Bearer <トークン>` で確かめる（CSRF は見ない）。
              * 本文は JSON（`{"value": 23.4}`・`{"text": "…"}`・`{"items": [...]}`、カードに値の場所があればその場所）か、ただの数・文字。
@@ -353,6 +513,8 @@ class DashboardServer(private val graph: AppGraph) {
                         message = adjusted.message,
                         layout = display.cardLayout,
                         rows = CardLayout.toSlots(CardLayout.editorRows(display, area)),
+                        layoutPortrait = display.cardLayoutPortrait,
+                        rowsPortrait = CardLayout.toSlots(CardLayout.editorRowsPortrait(display)),
                         autoMessage = CardLayout.autoMessage(display, area),
                     ),
                 )
@@ -499,6 +661,18 @@ class DashboardServer(private val graph: AppGraph) {
     private fun authorized(call: ApplicationCall): Boolean =
         auth.isAuthorized(remoteAddress(call), call.request.cookies[Auth.SESSION_COOKIE])
 
+    private fun remoteState(): RemoteState {
+        val presets = graph.presets.list()
+        val t = graph.remoteTimer.value
+        return RemoteState(
+            presets = presets.items.map { RemotePreset(it.id, it.name) },
+            active = presets.active,
+            timer = RemoteTimerView(t.mode, if (t.mode == "running") ((t.endAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0) else 0),
+            privacy = graph.privacy.on.value,
+            screenReady = graph.remoteCommands.subscriptionCount.value > 0,
+        )
+    }
+
     private suspend fun unauthorized(call: ApplicationCall) =
         call.respond(HttpStatusCode.Unauthorized, ApiError("unauthorized"))
 
@@ -591,6 +765,9 @@ class DashboardServer(private val graph: AppGraph) {
         val layout: List<List<CardSlot>> = emptyList(),
         /** 「カードの配置」に出す横向きの並び（自動のときも幅つき）。 */
         val rows: List<List<CardSlot>> = emptyList(),
+        /** 縦向きの保存する配置（空なら自動）と、「カードの配置」の縦向きに出す並び。 */
+        val layoutPortrait: List<List<CardSlot>> = emptyList(),
+        val rowsPortrait: List<List<CardSlot>> = emptyList(),
         /** 配置を自動へ戻せないときの理由。 */
         val autoMessage: String? = null,
     )

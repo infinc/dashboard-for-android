@@ -9,6 +9,8 @@ lifecycle = "2.9.4"
 desugar = "2.1.5"
 composeBom = "2026.06.01"
 okhttp = "5.3.2"
+tink = "1.18.0"
+zxing = "3.5.3"
 junit = "4.13.2"
 coroutinesTest = "1.11.0"
 turbine = "1.2.1"
@@ -37,6 +39,10 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+
+# APK の署名（Ed25519）の確認。標準の java.security は API 33 以降なので（minSdk 24）
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
 
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }

@@ -57,6 +57,7 @@ class DashboardService : LifecycleService() {
                 }
                 step("設定の自動バックアップでエラー") { graph.backups.autoIfDue() }
                 step("プリセットの時刻での切り替えでエラー") { graph.presets.tickSchedule() }
+                step("プライバシーモードの自動でエラー") { graph.privacy.tick(graph.config.get().display.privacyAuto) }
                 step("天気の定期取得でエラー") { graph.weather.refreshIfDue() }
                 step("防災情報の定期取得でエラー") { graph.disaster.refreshIfDue() }
                 step("フィードの定期取得でエラー") { graph.feed.refreshIfDue() }
@@ -71,6 +72,7 @@ class DashboardService : LifecycleService() {
                 step("暗号通貨の定期取得でエラー") { graph.crypto.refreshIfDue(d.showCrypto) }
                 step("写真の定期取得でエラー") { graph.photos.refreshIfDue(d.showPhotos) }
                 step("GitHub の定期取得でエラー") { graph.github.refreshIfDue(d.showGithub) }
+                step("スマートホームの定期取得でエラー") { graph.home.refreshIfDue(d.showHome) }
                 step("空気・体調の定期取得でエラー") { graph.healthRepo.refreshIfDue(d.showHealth) }
                 step("自作カードの定期取得でエラー") { graph.widgets.refreshIfDue(d) }
                 step("祝日の定期取得でエラー") { graph.holidays.refreshIfDue(d.showCountdown && ("holiday" in cd || "dayoff" in cd)) }

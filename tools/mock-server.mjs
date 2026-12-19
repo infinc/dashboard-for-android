@@ -66,7 +66,7 @@ let config = {
   units: { temperature: "c", wind: "kmh", clock24h: true, showSeconds: true },
   display: {
     showClock: true, showWifi: true, showWeather: true, showHourly: true, showDaily: true, showSun: true,
-    accent: "#4DD4FF", theme: "dark", language: process.env.MOCK_LANG === "en" ? "en" : "ja", cardOpacity: 0.6, cardColor: "", normalBrightness: 1.0, burnInShiftEnabled: true, fullscreenShiftEnabled: true,
+    accent: "#4DD4FF", theme: "dark", language: process.env.MOCK_LANG === "en" ? "en" : "ja", cardOpacity: 0.6, cardColor: "", normalBrightness: 1.0, burnInShiftEnabled: true, voiceEnabled: false, fullscreenShiftEnabled: true,
     idleDimEnabled: true, idleDimAfterSeconds: 300, idleDimBrightness: 0.15,
     showDisaster: true, showFeed: true, showDeviceStats: true, showMemo: true,
     showTimer: true, showWord: true, showSpotify: true, showHamster: true,
@@ -76,14 +76,18 @@ let config = {
     hourlyMode: "both", spotifyShowControls: true, spotifyShowProgress: true, wifiShowGlobe: true,
     showTrain: false, showToday: false, showRadar: false, showCalendar: false,
     showStocks: false, showSunMoon: false, showCountdown: false, showAnalogClock: false,
-    showCalculator: false, showPhotos: false, showCrypto: false, showFlights: false, showShips: false, showGithub: false, showTodo: false, showHealth: false,
+    showCalculator: false, showPhotos: false, showCrypto: false, showFlights: false, showShips: false, showGithub: false, showTodo: false, showHealth: false, showLore: false, showHome: false, showQuote: false, showCamera: false,
+    weatherFx: "off", weatherFxLevel: 2, hamsterFps: 15, globeFps: 10,
+    privacyCards: ["MEMO", "CALENDAR", "PHOTOS", "TODO", "CAMERA"],
+    privacyMasked: [],
+    privacyAuto: { scheduleFrom: "", scheduleTo: "", autoOffMinutes: 0 },
     showWidget1: false, showWidget2: false, showWidget3: false, showWidget4: false,
     cardRadius: 18,
     todayShowEvent: true, analogSweep: true, analogNumerals: true,
   },
   refresh: { wifiIntervalMs: 2000, weatherIntervalMs: 600000 },
-  disaster: { enabled: true, minIntensity: "3" },
-  feed: { enabled: true, urls: ["https://example.com/rss.xml"], maxItems: 6 },
+  disaster: { enabled: true, minIntensity: "3", quakeAlert: false, quakeAlertLevel: 4 },
+  feed: { enabled: true, urls: ["https://example.com/rss.xml"], maxItems: 6, showSummary: true, autoPageSec: 15 },
   memo: { enabled: true, endpoint: "https://example.workers.dev/memo", tokenSet: true, pollIntervalMs: 30000 },
   spotify: { enabled: false, clientId: "", connected: false, saveLyrics: true, background: "flow", monoColor: "#3E6FB8", layout: {} },
   notifications: {
@@ -98,7 +102,7 @@ let config = {
   wallpaper: { imageSetAt: 0 },
   train: { enabled: false, tokenSet: false, challengeTokenSet: false, railways: [] },
   calendar: { enabled: false, mode: "caldav", appleId: "", passwordSet: false, icsUrlSet: false, daysAhead: 7 },
-  photos: { enabled: false, albumUrlSet: false, intervalSec: 60, shuffle: true },
+  photos: { enabled: false, albumUrlSet: false, intervalSec: 60, shuffle: true, screensaverStyle: "plain" },
   stocks: {
     symbols: [
       { symbol: "^N225", label: "日経平均" }, { symbol: "^DJI", label: "NY ダウ" },
@@ -109,6 +113,7 @@ let config = {
   countdown: { builtins: ["newyear", "christmas", "holiday", "fullmoon"], custom: [] },
   crypto: { coin: "bitcoin", currency: "jpy", range: "1", chart: "line", intervalMin: 10 },
   ships: { apiKeySet: false },
+  home: { remoSet: false, switchbotSet: false, intervalMin: 5, hidden: [] },
   github: { user: "", tokenSet: false, days: 30, showGraph: true, showCommits: true, showPulls: true, showIssues: false, showRepos: true, showProfile: true },
   // 自作カード（Widgets.kt の WidgetsPublic と同じ形。ヘッダーの値は返さない）
   widgets: {
@@ -144,7 +149,9 @@ const CARDS = [
   ["CRYPTO", "showCrypto", 8, 5, "暗号通貨"],
   ["FLIGHTS", "showFlights", 8, 5, "飛行機"], ["SHIPS", "showShips", 8, 5, "船舶"], ["GITHUB", "showGithub", 10, 6, "GitHub"],
   ["TODO", "showTodo", 6, 5, "Todo"], ["HEALTH", "showHealth", 8, 6, "空気・体調"],
+  ["LORE", "showLore", 8, 5, "六曜・旧暦"], ["QUOTE", "showQuote", 8, 5, "今日の一句・名言"], ["HOME", "showHome", 8, 5, "スマートホーム"],
   ["WIDGET1", "showWidget1", 8, 4, "自作 1"], ["WIDGET2", "showWidget2", 8, 4, "自作 2"], ["WIDGET3", "showWidget3", 8, 4, "自作 3"], ["WIDGET4", "showWidget4", 8, 4, "自作 4"],
+  ["CAMERA", "showCamera", 8, 5, "カメラ"],
 ].map(([id, key, span, min, label]) => ({ id, key, span, min, label }));
 const CARD = Object.fromEntries(CARDS.map((c) => [c.id, c]));
 // 英語の名前（CardLayout.Card と同じ）
@@ -152,23 +159,31 @@ const CARD_EN = {
   CLOCK: "Clock", WEATHER: "Weather", DISASTER: "Alerts", MEMO: "LINE memo", HOURLY: "Hourly", SPOTIFY: "Spotify", WIFI: "Wi-Fi",
   STATS: "Device", NEWS: "News", DAILY: "Weekly", TIMER: "Timer", WORD: "Word of the hour", ANALOG_CLOCK: "Analog clock",
   CALENDAR: "Calendar", TRAIN: "Trains", RADAR: "Rain radar", SUN_MOON: "Sun & Moon", COUNTDOWN: "Countdown", TODAY: "On this day",
-  STOCKS: "Stocks", CALCULATOR: "Calculator", PHOTOS: "Photos", CRYPTO: "Crypto", FLIGHTS: "Flights", SHIPS: "Ships", GITHUB: "GitHub", TODO: "To-do", HEALTH: "Air & health",
-  WIDGET1: "Custom 1", WIDGET2: "Custom 2", WIDGET3: "Custom 3", WIDGET4: "Custom 4",
+  STOCKS: "Stocks", CALCULATOR: "Calculator", PHOTOS: "Photos", CRYPTO: "Crypto", FLIGHTS: "Flights", SHIPS: "Ships", GITHUB: "GitHub", TODO: "To-do", HEALTH: "Air & health", LORE: "Rokuyō & lunar", QUOTE: "Quote of the day", HOME: "Smart home",
+  WIDGET1: "Custom 1", WIDGET2: "Custom 2", WIDGET3: "Custom 3", WIDGET4: "Custom 4", CAMERA: "Camera",
 };
 Object.defineProperty(config.choices, "cards", {
   enumerable: true,
   get: () => CARDS.map(({ id, key, label, span, min }) => ({ id, label: config.display.language === "en" ? CARD_EN[id] : label, span, min, flag: key })),
 });
 config.choices.layoutRows = 4;
+config.choices.portraitRows = 8;
 config.choices.columns = 24;
 config.display.cardLayout = [];
+config.display.cardLayoutPortrait = [];
 // 後から足したカードは既定で非表示（display に無ければ false とみなす）
-const DEFAULT_OFF = new Set(["showWidget1", "showWidget2", "showWidget3", "showWidget4", "showAnalogClock", "showCalendar", "showTrain", "showRadar", "showSunMoon", "showCountdown", "showToday", "showStocks", "showCalculator", "showPhotos", "showCrypto", "showFlights", "showShips", "showGithub", "showTodo", "showHealth"]);
+const DEFAULT_OFF = new Set(["showWidget1", "showWidget2", "showWidget3", "showWidget4", "showAnalogClock", "showCalendar", "showTrain", "showRadar", "showSunMoon", "showCountdown", "showToday", "showStocks", "showCalculator", "showPhotos", "showCrypto", "showFlights", "showShips", "showGithub", "showTodo", "showHealth", "showLore", "showQuote", "showHome", "showCamera"]);
 const isShown = (d, key) => (DEFAULT_OFF.has(key) ? d[key] === true : d[key] !== false);
 const shown = (d) => CARDS.filter((c) => isShown(d, c.key));
 // 収まらないときの表示を試すなら MOCK_MAX_ROWS=3 node tools/mock-server.mjs
 const MOCK_MAX_ROWS = Number(process.env.MOCK_MAX_ROWS ?? 4);
 const LIMIT = Math.min(4, MOCK_MAX_ROWS);
+// 縦向き（Kotlin の CardLayout.minSpan / defaultSpan と同じ）。縦向きの計算の間だけ VERT を立てる
+let VERT = false;
+const PORT_ROWS = 8;
+const mn = (c) => (VERT ? Math.min(24, Math.floor((c.min * 170 + 99) / 100)) : c.min);
+const dsp = (c) => (VERT ? (c.id === "HOURLY" ? 24 : 12) : c.span);
+const withPort = (on, fn) => { const old = VERT; VERT = on; try { return fn(); } finally { VERT = old; } };
 const sum = (row) => row.reduce((a, x) => a + x.span, 0);
 const slot = (card, span) => ({ card: card.id, span, height: 1 });
 // Kotlin の trimEnd(): 末尾の空の行だけ落とす（途中の空の行は置き場所を保つため残す）
@@ -214,11 +229,11 @@ const autoRows = (d, maxRows = MOCK_MAX_ROWS) => {
 const slots = (layout) => {
   const seen = new Set();
   return (layout || []).map((row) => row.filter((x) => CARD[x.card] && !seen.has(x.card) && seen.add(x.card))
-    .map((x) => ({ card: x.card, span: Math.min(24, Math.max(CARD[x.card].min, x.span)), height: Math.min(4, Math.max(1, x.height || 1)) })));
+    .map((x) => ({ card: x.card, span: Math.min(24, Math.max(mn(CARD[x.card]), x.span)), height: Math.min(4, Math.max(1, x.height || 1)) })));
 };
 const fitRow = (row) => {
   const out = row.map((x) => ({ ...x }));
-  const excess = (x) => x.span - CARD[x.card].min;
+  const excess = (x) => x.span - mn(CARD[x.card]);
   while (sum(out) > 24) {
     const w = out.filter((x) => excess(x) > 0).sort((p, q) => excess(q) - excess(p))[0];
     if (!w) break;
@@ -229,14 +244,14 @@ const fitRow = (row) => {
 // Kotlin の place() / squeeze()
 const squeeze = (row, card) => {
   const out = row.map((x) => ({ ...x }));
-  const excess = (x) => x.span - CARD[x.card].min;
+  const excess = (x) => x.span - mn(CARD[x.card]);
   const widest = () => out.slice().sort((p, q) => excess(q) - excess(p))[0];
-  while (24 - sum(out) < card.min) widest().span--;
-  let span = card.min;
-  while (span < card.span) {
+  while (24 - sum(out) < mn(card)) widest().span--;
+  let span = mn(card);
+  while (span < dsp(card)) {
     if (24 - sum(out) - span > 0) { span++; continue; }
     const w = widest();
-    if (!w || excess(w) <= span - card.min + 1) break;
+    if (!w || excess(w) <= span - mn(card) + 1) break;
     w.span--;
     span++;
   }
@@ -244,11 +259,11 @@ const squeeze = (row, card) => {
 };
 const place = (rows, card, limit) => {
   const free = (row) => 24 - sum(row);
-  const slack = (row) => 24 - row.reduce((a, x) => a + CARD[x.card].min, 0);
-  const fits = rows.findIndex((row) => free(row) >= card.span);
-  if (fits >= 0) return rows.map((row, i) => (i === fits ? [...row, slot(card, card.span)] : row));
-  if (rows.length < limit) return [...rows, [slot(card, card.span)]];
-  const idx = rows.map((row, i) => [slack(row), i]).filter(([s]) => s >= card.min).sort((p, q) => q[0] - p[0])[0];
+  const slack = (row) => 24 - row.reduce((a, x) => a + mn(CARD[x.card]), 0);
+  const fits = rows.findIndex((row) => free(row) >= dsp(card));
+  if (fits >= 0) return rows.map((row, i) => (i === fits ? [...row, slot(card, dsp(card))] : row));
+  if (rows.length < limit) return [...rows, [slot(card, dsp(card))]];
+  const idx = rows.map((row, i) => [slack(row), i]).filter(([s]) => s >= mn(card)).sort((p, q) => q[0] - p[0])[0];
   if (!idx) return null;
   return rows.map((row, i) => (i === idx[1] ? squeeze(row, card) : row));
 };
@@ -260,6 +275,15 @@ const arranged = (d) => {
   for (const c of shown(d)) if (!placed.has(c.id)) rows = place(rows, c, LIMIT) ?? [...rows, [slot(c, c.span)]];
   return rows;
 };
+// 縦向きの配置を表示するカードに合わせる（Kotlin の adjustPortrait / editorRowsPortrait）
+const arrangedPortrait = (d) => withPort(true, () => {
+  const show = new Set(shown(d).map((c) => c.id));
+  let rows = trimEnd(slots(d.cardLayoutPortrait).map((row) => fitRow(row.filter((x) => show.has(x.card)))));
+  const placed = new Set(rows.flat().map((x) => x.card));
+  for (const c of shown(d)) if (!placed.has(c.id)) rows = place(rows, c, PORT_ROWS) ?? [...rows, [slot(c, dsp(c))]];
+  return rows;
+});
+const editorRowsPortrait = (d) => (d.cardLayoutPortrait?.length ? arrangedPortrait(d) : withPort(true, () => pack(shown(d).map((c) => slot(c, dsp(c))))));
 const editorRows = (d) => (d.cardLayout?.length ? arranged(d) : autoRows(d));
 const fits = (d) => (d.cardLayout?.length ? arranged(d).filter((row) => row.length).length <= LIMIT : autoRows(d).length <= MOCK_MAX_ROWS);
 // Kotlin の adjust()
@@ -278,6 +302,7 @@ const adjust = (before, after) => {
     if (next) rows = next; else { failed.push(c); rows = [...rows, [slot(c, c.span)]]; }
   }
   const display = { ...after, cardLayout: trimEnd(rows) };
+  if (after.cardLayoutPortrait?.length) display.cardLayoutPortrait = trimEnd(arrangedPortrait(after));
   if (!added.length || (!failed.length && rows.filter((row) => row.length).length <= LIMIT)) return { display, message: null };
   const names = (failed.length ? failed : added).map((c) => c.label).join("」「");
   return {
@@ -308,6 +333,13 @@ const state = () => ({
   train: { lines: [], fetchedAt: 0, lastError: null },
   calendar: { events: [], fetchedAt: 0, lastError: null },
   photos: { albumName: null, count: 0, fetchedAt: 0, lastError: null },
+  home: config.home.remoSet || config.home.switchbotSet
+    ? { fetchedAt: Date.now() - 30000, lastError: null, devices: [
+        { service: "remo", id: "r1", name: "リビング", kind: "Nature Remo", temperature: 23.4, humidity: 48, illuminance: 120, motion: true, powerHistory: [] },
+        { service: "remo", id: "m1", name: "スマートメーター", kind: "スマートメーター", powerW: 540, powerHistory: [480, 520, 540] },
+        { service: "switchbot", id: "s1", name: "寝室", kind: "温湿度計", temperature: 21.8, humidity: 52, powerHistory: [] },
+      ] }
+    : { devices: [], fetchedAt: 0, lastError: null },
   widgets: { items: [{ id: "w1", key: "", number: 21.5, unit: "℃", items: [], history: [], updatedAt: Date.now() - 60000, fetchedAt: Date.now() - 60000, lastError: null }] },
   config,
 });
@@ -321,6 +353,17 @@ const device = () => ({
   lanUrl: `http://192.168.1.42:${PORT}/settings`,
 });
 
+const mockPresets = [{ id: "p1", name: "昼" }, { id: "p2", name: "夜" }, { id: "p3", name: "来客" }];
+let mockActive = "p1";
+let mockTimer = { mode: "idle", endAt: 0 };
+let mockPrivacy = false;
+const hooks = { allowControl: false, items: [] };
+const camera = { items: [] };
+const remoteState = () => ({
+  presets: mockPresets, active: mockActive, privacy: mockPrivacy, screenReady: true,
+  timer: { mode: mockTimer.mode, remainingSec: mockTimer.mode === "running" ? Math.max(0, Math.round((mockTimer.endAt - Date.now()) / 1000)) : 0 },
+});
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
@@ -328,10 +371,20 @@ const server = createServer(async (req, res) => {
 
   try {
     if (path === "/api/state" || (path === "/api/refresh" && post)) return json(res, 200, state());
+    // スマホ向けリモコン（実機の /remote と同じ API の形）
+        if (path === "/api/remote/state") return json(res, 200, remoteState());
+    if (path === "/api/remote/preset" && post) { const { id } = await readBody(req); if (mockPresets.some((p) => p.id === id)) mockActive = id; return json(res, 200, remoteState()); }
+    if (path === "/api/remote/timer" && post) {
+      const { action, minutes = 5 } = await readBody(req);
+      if (action === "start") mockTimer = { mode: "running", endAt: Date.now() + minutes * 60000 };
+      else mockTimer = { mode: "idle", endAt: 0 };
+      return json(res, 200, remoteState());
+    }
+    if (path === "/api/remote/privacy" && post) { const { on } = await readBody(req); mockPrivacy = on ?? !mockPrivacy; return json(res, 200, remoteState()); }
     if (path === "/api/settings" && !post) return json(res, 200, config);
     if (path === "/api/settings" && post) {
       // SettingsController.saveAll と同じく、settings の各項目は「まるごと差し替え」
-      const { settings = {}, memo, spotify, train, calendar, photos, ships, github, widgets } = await readBody(req);
+      const { settings = {}, memo, spotify, train, calendar, photos, ships, github, home, widgets } = await readBody(req);
       if (settings.display) {
         const adjusted = adjust(config.display, settings.display);
         if (adjusted.message) return json(res, 400, { error: "cards_overflow", detail: adjusted.message });
@@ -367,6 +420,14 @@ const server = createServer(async (req, res) => {
         const { token, ...rest } = github;
         config.github = { ...config.github, ...rest, tokenSet: token === undefined ? config.github.tokenSet : token !== "" };
       }
+      if (home) {
+        const { remoToken, switchbotToken, switchbotSecret, ...rest } = home;
+        config.home = {
+          ...config.home, ...rest,
+          remoSet: remoToken === undefined ? config.home.remoSet : remoToken !== "",
+          switchbotSet: switchbotToken === undefined && switchbotSecret === undefined ? config.home.switchbotSet : (switchbotToken ?? "x") !== "" && (switchbotSecret ?? "x") !== "",
+        };
+      }
       if (widgets && widgets.items) {
         // SettingsController.applyWidgets と同じく、ヘッダーの値は null で据え置き・空文字で消す・名前を空にしても消す
         config.widgets = {
@@ -400,6 +461,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         ok: !adjusted.message, message: adjusted.message,
         layout: display.cardLayout ?? [], rows: editorRows(display), autoMessage: autoMessage(display),
+        layoutPortrait: display.cardLayoutPortrait ?? [], rowsPortrait: editorRowsPortrait(display),
       });
     }
     if (path === "/api/wallpaper" && !post) {
@@ -437,6 +499,57 @@ const server = createServer(async (req, res) => {
         config.widgets.pushEnabled = widgetPush.enabled;
       }
       return json(res, 200, { ...widgetPush, lanUrl: null, lanEnabled: !!config.lan?.enabled });
+    }
+    if (path === "/api/camera/config") {
+      if (post) {
+        const body = await readBody(req);
+        const ids = ["c1", "c2", "c3", "c4"];
+        const used = new Set();
+        camera.items = (body.items || []).slice(0, 4).map((p) => {
+          const id = ids.includes(p.id) && !used.has(p.id) ? p.id : ids.find((i) => !used.has(i));
+          used.add(id);
+          const before = camera.items.find((c) => c.id === id);
+          return { id, name: String(p.name || "").slice(0, 24), url: String(p.url || ""), user: String(p.user || ""), passwordSet: p.password ? true : p.clearPassword ? false : !!before?.passwordSet, intervalSec: [2, 5, 10, 30].includes(p.intervalSec) ? p.intervalSec : 5, motionAlert: !!p.motionAlert };
+        });
+      }
+      return json(res, 200, camera);
+    }
+    if (path === "/api/hooks/config") {
+      if (post) {
+        const body = await readBody(req);
+        const tok = () => Math.random().toString(16).slice(2).padEnd(48, "0");
+        if (body.allowControl !== undefined) hooks.allowControl = !!body.allowControl;
+        if (Array.isArray(body.items)) {
+          hooks.items = body.items
+            .filter((p) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(p.name))
+            .slice(0, 8)
+            .map((p) => {
+              const before = hooks.items.find((h) => h.name === p.name);
+              return { name: p.name, token: p.regenerate || !before ? tok() : before.token, action: p.action || "notify", target: p.target || (p.action === "widget" ? "w1" : p.action === "privacy" ? "toggle" : ""), template: p.template || "", title: p.title || "" };
+            });
+        }
+      }
+      return json(res, 200, { ...hooks, lanUrl: null, lanEnabled: !!config.lan?.enabled });
+    }
+    if (path === "/api/widgets/export" && post) {
+      // 実機は WidgetShare.export（ヘッダー・トークン・監視する先は書かない。URL の ? 以降も落とす）
+      const { def } = await readBody(req);
+      const cut = (def.url || "").search(/[?#]/);
+      const out = { format: "dashboard-widget", version: 1 };
+      for (const k of ["title", "source", "style", "path", "labelKey", "valueKey", "unitPath", "unit", "decimals", "scale", "min", "max", "warnAt", "alertAt", "below", "intervalMin"]) {
+        if (def[k] !== undefined && def[k] !== null) out[k] = def[k];
+      }
+      out.url = cut >= 0 ? def.url.slice(0, cut) : def.url || "";
+      return json(res, 200, { text: JSON.stringify(out, null, 2), urlTrimmed: cut >= 0 });
+    }
+    if (path === "/api/widgets/import" && post) {
+      const { text, id } = await readBody(req);
+      let o;
+      try { o = JSON.parse(text); } catch { return json(res, 400, { error: "bad_share", detail: "JSON として読めません" }); }
+      if (!o || o.format !== "dashboard-widget") return json(res, 400, { error: "bad_share", detail: "自作カードの共有の形ではありません" });
+      if (o.version > 1) return json(res, 400, { error: "bad_share", detail: "新しい版の書き方です。アプリを更新してください" });
+      if (o.source === "relay" || o.source === "monitor") return json(res, 400, { error: "bad_share", detail: "この取得のしかたは取り込めません" });
+      return json(res, 200, { def: { id, title: "", source: "http", style: "number", url: "", path: "", labelKey: "", valueKey: "", unitPath: "", unit: "", decimals: -1, scale: 1, min: 0, max: 100, warnAt: null, alertAt: null, below: false, notify: false, tone: "", intervalMin: 5, targets: [], headerName: "", ...o, id } });
     }
     if (path === "/api/widgets/test" && post) {
       // 実機は下書きの設定で取りに行く。モックは決まった応答を返す（木の表示と値の場所の確かめ用）
@@ -532,7 +645,7 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    let rel = path === "/" || path === "/settings" ? "settings.html" : path.replace(/^\/static\//, "");
+    let rel = path === "/" || path === "/settings" ? "settings.html" : path === "/remote" ? "remote.html" : path.replace(/^\/static\//, "");
     rel = normalize(rel).replace(/^(\.\.[/\\])+/, "");
     const file = join(ROOT, rel);
     let body = await readFile(file);

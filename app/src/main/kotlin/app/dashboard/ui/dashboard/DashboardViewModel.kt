@@ -3,6 +3,7 @@ package app.dashboard.ui.dashboard
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -10,6 +11,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.dashboard.AppGraph
 import app.dashboard.data.CRYPTO_RANGES
+import app.dashboard.data.COLLAGE_TILES
+import app.dashboard.data.RemoteCommand
+import app.dashboard.data.RemoteTimer
 import app.dashboard.data.CryptoDetail
 import app.dashboard.data.Config
 import app.dashboard.data.DeviceState
@@ -96,6 +100,14 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private val _kmoni = MutableStateFlow(KmoniFrame())
     val kmoni = _kmoni.asStateFlow()
     private var kmoniFailures = 0
+
+    /** 強震モニタの画像で見つけた強い揺れ（[level] は色から読んだ震度の目安）。閉じるまで全画面の警報を出す。 */
+    data class QuakeAlert(val level: Int, val at: Long)
+
+    private val _quakeAlert = MutableStateFlow<QuakeAlert?>(null)
+    val quakeAlert = _quakeAlert.asStateFlow()
+    private var quakeHits = 0
+    private var quakeAlertAt = 0L
 
     private val _album = MutableStateFlow<Pair<String, ImageBitmap>?>(null)
     val album = _album.asStateFlow()
@@ -243,6 +255,11 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _photo = MutableStateFlow<PhotoFrame?>(null)
     val photo = _photo.asStateFlow()
+
+    /** 写真の全画面が「コラージュ」のときのタイル（新しい写真が来るたび、いちばん古いタイルから 1 枚ずつ入れ替える）。それ以外の見せ方では空（メモリを使わない）。 */
+    private val _collage = MutableStateFlow<List<PhotoFrame>>(emptyList())
+    val collage = _collage.asStateFlow()
+    private var collageNext = 0
     /** 出す順（写真の guid）。アルバムの中身か「順番を混ぜる」が変わったら作り直す。 */
     private var photoOrder: List<String> = emptyList()
     private var photoOrderKey: Any? = null
@@ -253,6 +270,49 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     /** 画像の URL が切れていたとき、次に読みに行ってよい時刻。 */
     private var photoRetryAt = 0L
     private val photoWake = Channel<Unit>(Channel.CONFLATED)
+
+    // ------------------------------------------------------------ 声の操作
+
+    private val _openRequests = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** 声で「全画面を開く」（カードの名前）／「閉じる」（"close"）。画面（DashboardScreen）が受けて開閉する。 */
+    val openRequests = _openRequests
+
+    /** 聞き取った候補を操作にして動かし、結果をバナーに出す。 */
+    fun voiceCommand(candidates: List<String>) {
+        val presets = graph.presets.list().items.map { app.dashboard.data.RemotePreset(it.id, it.name) }
+        val heard = candidates.firstOrNull().orEmpty()
+        val action = app.dashboard.data.VoiceCommands.parseAny(candidates, presets)
+        val title = L("声の操作", "Voice")
+        if (action == null) {
+            showToast(title, L("「$heard」は操作として読めませんでした", "Didn't understand “$heard”"), false)
+            return
+        }
+        val done: String = when (action) {
+            is app.dashboard.data.VoiceAction.Timer -> { pickTimer(action.minutes / 60, action.minutes % 60); startTimer(); L("${action.minutes} 分のタイマー", "${action.minutes}-minute timer") }
+            app.dashboard.data.VoiceAction.StopTimer -> { resetTimer(); L("タイマーを止めました", "Timer stopped") }
+            is app.dashboard.data.VoiceAction.Privacy -> {
+                graph.privacy.set(action.on ?: !graph.privacy.on.value)
+                if (graph.privacy.on.value) L("プライバシーモード: オン", "Privacy mode: on") else L("プライバシーモード: オフ", "Privacy mode: off")
+            }
+            is app.dashboard.data.VoiceAction.Preset -> { switchPreset(action.id); L("プリセットを切り替えます", "Switching preset") }
+            is app.dashboard.data.VoiceAction.Open -> { _openRequests.tryEmit(action.card); L("全画面で開きます", "Opening full screen") }
+            app.dashboard.data.VoiceAction.Close -> { _openRequests.tryEmit("close"); L("閉じます", "Closing") }
+            is app.dashboard.data.VoiceAction.Spotify -> { spotifyControl(action.action); "Spotify: ${action.action}" }
+        }
+        showToast(title, "“$heard” → $done", false)
+    }
+
+    // ------------------------------------------------------------ カメラ
+
+    class CameraFrame(val image: ImageBitmap, val at: Long)
+
+    private val _cameraFrames = MutableStateFlow<Map<String, CameraFrame>>(emptyMap())
+    val cameraFrames = _cameraFrames.asStateFlow()
+    private val _cameraErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val cameraErrors = _cameraErrors.asStateFlow()
+    private val cameraFetchedAt = HashMap<String, Long>()
+    private val motion = HashMap<String, app.dashboard.data.MotionTracker>()
 
     /** 背景画像。設定で選ばれた（imageSetAt が変わった）ときだけ読み直す。 */
     private val _wallpaper = MutableStateFlow<ImageBitmap?>(null)
@@ -275,6 +335,23 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private var lastCharging: Boolean? = null
 
     init {
+        // スマホ向けリモコン（/remote）からのタイマー操作を受け、タイマーの状態をリモコンへ見せる
+        viewModelScope.launch {
+            graph.remoteCommands.collect { c ->
+                when (c) {
+                    is RemoteCommand.StartTimer -> { pickTimer(c.minutes / 60, c.minutes % 60); startTimer() }
+                    RemoteCommand.StopTimer -> resetTimer()
+                }
+            }
+        }
+        viewModelScope.launch {
+            _timer.collect { t ->
+                graph.remoteTimer.value = RemoteTimer(
+                    when (t.mode) { TimerMode.RUNNING -> "running"; TimerMode.RINGING -> "ringing"; else -> "idle" },
+                    t.endAt,
+                )
+            }
+        }
         // 外から届いた通知（POST /api/notify）。LINE メモと同じようにバナーと音で知らせる
         viewModelScope.launch(Dispatchers.IO) {
             graph.externalNotices.collect { n ->
@@ -345,6 +422,18 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             while (true) {
+                if (active) try { quakeAlertTick() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                delay(QUAKE_MS)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                try { cameraTick() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                delay(1_000)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
                 if (active) try { photoTick() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 // 1 秒ごとに切り替えの時刻を見る。カードを押されたらすぐ次へ
                 withTimeoutOrNull(1_000) { photoWake.receive() }
@@ -393,7 +482,12 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     /** 操作は Spotify を鳴らしている端末へ送る。このタブレットから音は出ない。 */
     fun spotifyControl(action: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            graph.spotify.control(action).onFailure { showToast("Spotify", it.message ?: L("操作できません", "Can't control playback"), false) }
+            val result = when (action) {
+                "like" -> graph.spotify.setLiked(true)
+                "unlike" -> graph.spotify.setLiked(false)
+                else -> graph.spotify.control(action)
+            }
+            result.onFailure { showToast("Spotify", it.message ?: L("操作できません", "Can't control playback"), false) }
             poll()
         }
     }
@@ -506,6 +600,11 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putLong(MEMO_SEEN, newest).apply()
         val n = graph.config.get().notifications
         if (!n.memoEnabled) return
+        // プライバシーモード中（LINE メモを伏せる設定）は、バナーにも中身と送り主を出さない
+        if (graph.privacy.covers(app.dashboard.data.CardLayout.Card.MEMO, graph.config.get().display)) {
+            notify(L("LINE メモ", "LINE memo"), L("新しいメモが届きました", "A new memo has arrived"), n.memoTone, Tones.DEFAULT_MEMO)
+            return
+        }
         val text = (fresh?.text ?: m.text).orEmpty().replace('\n', ' ').let { if (it.length > 60) it.take(60) + "…" else it }
         val from = fresh?.senderName ?: m.senderName
         notify(L("LINE メモ", "LINE memo") + (from?.let { L("（$it）", " ($it)") } ?: ""), text.ifEmpty { L("新しいメモが届きました", "A new memo has arrived") }, n.memoTone, Tones.DEFAULT_MEMO)
@@ -600,6 +699,42 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     private fun wantsKmoni(): Boolean {
         val d = graph.config.get().display
         return d.showDisaster && d.disasterShowKmoni
+    }
+
+    /**
+     * 強震モニタのリアルタイム震度画像（jma_s）を 5 秒ごとに見て、地点のまわりが [DisasterConfig.quakeAlertLevel] 以上の色になったら警報を出す。
+     * 観測点 1 つの誤作動で鳴らないよう 2 回続けたとき、鳴らしたあとは 5 分あける。設定がオフなら通信しない。
+     */
+    private suspend fun quakeAlertTick() {
+        val c = graph.config.get()
+        if (!c.disaster.quakeAlert) {
+            quakeHits = 0
+            return
+        }
+        val at = Instant.now().minusMillis(KMONI_DELAY_MS).atZone(JST)
+        val url = KMONI_JMA_URL + at.format(DAY) + "/" + at.format(STAMP) + ".jma_s.gif"
+        val bmp = runCatching {
+            val bytes = graph.http.get(url).readRawBytes()
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull() ?: return
+        val pixels = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        bmp.recycle()
+        val level = app.dashboard.data.KmoniScan.levelAround(pixels, c.location.latitude, c.location.longitude)
+        val threshold = c.disaster.quakeAlertLevel.coerceIn(3, 5)
+        quakeHits = if (level >= threshold) quakeHits + 1 else 0
+        val now = System.currentTimeMillis()
+        if (quakeHits >= 2 && now - quakeAlertAt > QUAKE_COOLDOWN_MS && _quakeAlert.value == null) {
+            quakeAlertAt = now
+            _quakeAlert.value = QuakeAlert(level, now)
+            graph.notices.startRing(c.notifications.disasterTone)
+        }
+    }
+
+    fun dismissQuakeAlert() {
+        graph.notices.stopRing()
+        _quakeAlert.value = null
+        quakeHits = 0
     }
 
     /** 防災科研の強震モニタ。画像は JST のファイル名で 1 秒ごとに出るので、2 秒遅らせて取る。 */
@@ -1027,6 +1162,12 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     val todos = graph.todos.items
 
+    // ------------------------------------------------------------ プライバシーモード
+
+    val privacy = graph.privacy.on
+
+    fun togglePrivacy() = graph.privacy.toggle()
+
     fun addTodo(text: String) = graph.todos.add(text)
 
     fun doneTodo(id: Long) = graph.todos.done(id)
@@ -1036,6 +1177,64 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { graph.presets.switchTo(id) }
                 .onFailure { withContext(Dispatchers.Main) { showToast(L("プリセット", "Preset"), it.message ?: "", false) } }
+        }
+    }
+
+    /**
+     * 表示中のカメラだけ、それぞれの間隔で 1 コマ取る（常駐の見回りには入れない）。
+     * プライバシーモードで伏せている間は取りに行かない（映像をメモリにも持たない）。
+     */
+    private suspend fun cameraTick() {
+        val c = graph.config.get()
+        val covered = graph.privacy.covers(app.dashboard.data.CardLayout.Card.CAMERA, c.display)
+        val cams = c.camera.items.filter { it.url.isNotEmpty() }
+        if (!active || !c.display.showCamera || covered || cams.isEmpty()) {
+            if (_cameraFrames.value.isNotEmpty() || _cameraErrors.value.isNotEmpty()) {
+                _cameraFrames.value = emptyMap()
+                _cameraErrors.value = emptyMap()
+                cameraFetchedAt.clear()
+                motion.clear()
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        for (def in cams) {
+            if (now - (cameraFetchedAt[def.id] ?: 0L) < def.intervalSec * 1000L) continue
+            cameraFetchedAt[def.id] = now
+            try {
+                val bytes = graph.camera.fetch(def)
+                val image = decodeScaled(bytes, CAMERA_MAX_SIDE) ?: throw app.dashboard.data.CameraException(L("画像を読めませんでした", "Couldn't decode the image"))
+                _cameraFrames.value = _cameraFrames.value + (def.id to CameraFrame(image, now))
+                _cameraErrors.value = _cameraErrors.value - def.id
+                if (def.motionAlert) checkMotion(def, image, now)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _cameraErrors.value = _cameraErrors.value + (def.id to (e.message ?: L("取得できません", "Unavailable")))
+            }
+        }
+        // 外した・消したカメラの分を手放す
+        val ids = cams.map { it.id }.toSet()
+        if (_cameraFrames.value.keys.any { it !in ids }) {
+            _cameraFrames.value = _cameraFrames.value.filterKeys { it in ids }
+            _cameraErrors.value = _cameraErrors.value.filterKeys { it in ids }
+            motion.keys.retainAll(ids)
+        }
+    }
+
+    /** 縮めた白黒のコマで前と比べ、3 コマ続けて動いたら知らせる。 */
+    private fun checkMotion(def: app.dashboard.data.CameraDef, image: ImageBitmap, now: Long) {
+        val small = Bitmap.createScaledBitmap(image.asAndroidBitmap(), app.dashboard.data.MotionDetector.WIDTH, app.dashboard.data.MotionDetector.HEIGHT, true)
+        val px = IntArray(small.width * small.height)
+        small.getPixels(px, 0, small.width, 0, 0, small.width, small.height)
+        if (small !== image.asAndroidBitmap()) small.recycle()
+        val luma = app.dashboard.data.MotionDetector.luma(px)
+        if (motion.getOrPut(def.id) { app.dashboard.data.MotionTracker() }.feed(luma, now)) {
+            val n = graph.config.get().notifications
+            val name = def.name.ifEmpty { def.id.uppercase() }
+            // 伏せるカメラの名前は通知に出さない
+            val covered = graph.privacy.covers(app.dashboard.data.CardLayout.Card.CAMERA, graph.config.get().display)
+            notify(L("カメラ", "Camera"), if (covered) L("動きがありました", "Motion detected") else L("$name で動きがありました", "Motion detected on $name"), n.memoTone, Tones.DEFAULT_MEMO, severe = true)
         }
     }
 
@@ -1055,6 +1254,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         val c = graph.config.get()
         if (!c.display.showPhotos || !c.photos.enabled) {
             _photo.value = null
+            if (_collage.value.isNotEmpty()) _collage.value = emptyList()
             return
         }
         val list = graph.photos.photos
@@ -1072,7 +1272,10 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
         val now = System.currentTimeMillis()
         if (now < photoRetryAt) return
-        if (_photo.value != null && now - photoShownAt < c.photos.intervalSec * 1000L) return
+        val collageOn = c.photos.screensaverStyle == "collage"
+        // コラージュはタイルが埋まるまで間隔を待たずに続けて読む（最初の 4 枚）
+        val filling = collageOn && _collage.value.size < COLLAGE_TILES
+        if (_photo.value != null && !filling && now - photoShownAt < c.photos.intervalSec * 1000L) return
         val nextPos = (photoPos + 1) % photoOrder.size
         // 1 周したら、混ぜる設定のときは順番を混ぜ直す（毎周同じ並びにしない）
         if (nextPos == 0 && c.photos.shuffle && photoOrder.size > 2) photoOrder = photoOrder.shuffled()
@@ -1092,7 +1295,19 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
         photoPos = nextPos
         photoShownAt = now
-        if (image != null) _photo.value = PhotoFrame(image, p.caption, p.takenAt, list.indexOf(p) + 1, list.size)
+        if (image != null) {
+            val frame = PhotoFrame(image, p.caption, p.takenAt, list.indexOf(p) + 1, list.size)
+            _photo.value = frame
+            if (collageOn) {
+                val tiles = _collage.value.toMutableList()
+                if (tiles.size < COLLAGE_TILES) tiles += frame else tiles[collageNext % COLLAGE_TILES] = frame
+                collageNext++
+                _collage.value = tiles
+            } else if (_collage.value.isNotEmpty()) {
+                _collage.value = emptyList()
+                collageNext = 0
+            }
+        }
     }
 
     /** 大きな写真は長辺 [maxSide] まで縮めて読む（この端末はメモリが少ない）。 */
@@ -1179,10 +1394,13 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         fun rainZoomOf(zoom: Int) = minOf(zoom and 1.inv(), 10)
 
         private const val PHOTO_MAX_SIDE = 1600
+        private const val CAMERA_MAX_SIDE = 960
         private const val PHOTO_RETRY_MS = 30_000L
         private const val ALBUM_RETRY_MS = 60_000L
         private const val POLL_MS = 2_000L
         private const val KMONI_MS = 3_000L
+        private const val QUAKE_MS = 5_000L
+        private const val QUAKE_COOLDOWN_MS = 300_000L
         private const val RADAR_CHECK_MS = 60_000L
         private const val RADAR_MS = 300_000L
         private const val RADAR_RETURN_MS = 180_000L
@@ -1208,6 +1426,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         private const val UPDATE_CHECK_MS = 12 * 3_600_000L
         private const val KEEP_AWAKE = "nowPlayingKeepAwake"
         private const val KMONI_URL = "http://www.kmoni.bosai.go.jp/data/map_img/RealTimeImg/acmap_s/"
+        private const val KMONI_JMA_URL = "http://www.kmoni.bosai.go.jp/data/map_img/RealTimeImg/jma_s/"
         private const val KMONI_BASE_URL = "http://www.kmoni.bosai.go.jp/data/map_img/CommonImg/base_map_w.gif"
         private val JST: ZoneId = ZoneId.of("Asia/Tokyo")
         private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")

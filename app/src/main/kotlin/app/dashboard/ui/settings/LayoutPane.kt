@@ -100,8 +100,10 @@ private data class Drop(val row: Int, val index: Int, val col: Int, val fits: Bo
 fun LayoutPane(display: DisplayConfig, onChange: (DisplayConfig) -> Unit) {
     val context = LocalContext.current
     val area = CardLayout.area(context)
-    val rows = CardLayout.editorRows(display, area)
-    val custom = display.cardLayout.isNotEmpty()
+    var portrait by remember { mutableStateOf(false) }
+    val rows = if (portrait) CardLayout.editorRowsPortrait(display) else CardLayout.editorRows(display, area)
+    val custom = CardLayout.layoutOf(display, portrait).isNotEmpty()
+    val limit = CardLayout.layoutRows(portrait)
     val unused = CardLayout.Card.entries.filter { !it.isShown(display) }
     var blocked by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -111,16 +113,35 @@ fun LayoutPane(display: DisplayConfig, onChange: (DisplayConfig) -> Unit) {
             L("カードを長押ししてから動かすと置き場所（ほかの行・同じ行の順番）が変わります。", "and long-press a card then drag it to move it (to another row or another position in the row)."),
     )
 
-    Field(hint = L("行は ${CardLayout.LAYOUT_ROWS} 行で固定です。幅は画面を ${CardLayout.COLUMNS} 等分した列の単位、高さは行の単位で変わります。", "There are always ${CardLayout.LAYOUT_ROWS} rows. Widths change in columns (the screen is divided into ${CardLayout.COLUMNS}), heights in rows.")) {
+    Field {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            ActionButton(L("横向き", "Landscape"), { portrait = false }, enabled = portrait)
+            ActionButton(L("縦向き", "Portrait"), { portrait = true }, enabled = !portrait)
+            StatusText(
+                if (portrait) L("縦向きの配置を編集中です（タブレットを縦にして使うときの配置）", "Editing the portrait layout (used when the tablet is upright)")
+                else L("横向きの配置を編集中です", "Editing the landscape layout"),
+            )
+        }
+    }
+
+    Field(
+        hint = if (portrait) {
+            L("縦向きの行は ${limit} 行までです（足りなければ縦にスクロールします）。縦向きは画面の幅が狭いので、カードの最小の幅は横向きより広くなります。", "Up to $limit rows in portrait (the screen scrolls vertically if needed). Portrait screens are narrower, so minimum widths are larger than in landscape.")
+        } else {
+            L("行は ${CardLayout.LAYOUT_ROWS} 行で固定です。幅は画面を ${CardLayout.COLUMNS} 等分した列の単位、高さは行の単位で変わります。", "There are always ${CardLayout.LAYOUT_ROWS} rows. Widths change in columns (the screen is divided into ${CardLayout.COLUMNS}), heights in rows.")
+        },
+    ) {
         LayoutEditor(
             rows = rows,
             unused = unused,
-            onChange = { onChange(display.copy(cardLayout = CardLayout.toSlots(it))) },
-            onAdd = { next, card -> onChange(card.show(display, true).copy(cardLayout = CardLayout.toSlots(next))) },
-            onRemove = { next, card -> onChange(card.show(display, false).copy(cardLayout = CardLayout.toSlots(next))) },
+            portrait = portrait,
+            onChange = { onChange(CardLayout.withLayout(display, portrait, CardLayout.toSlots(it))) },
+            onAdd = { next, card -> onChange(CardLayout.withLayout(card.show(display, true), portrait, CardLayout.toSlots(next))) },
+            onRemove = { next, card -> onChange(CardLayout.withLayout(card.show(display, false), portrait, CardLayout.toSlots(next))) },
             onRejected = { card ->
+                val min = CardLayout.minSpan(card, portrait)
                 blocked = L("ここには入りません", "It doesn't fit here") to
-                    L("「${card.label}」は、行き先の行のカードをいちばん狭い幅まで縮めても入りません（最小の幅 ${card.min} 列）。", "\"${card.label}\" doesn't fit in that row even if the cards there are shrunk to their narrowest width (minimum width ${card.min} columns). ") +
+                    L("「${card.label}」は、行き先の行のカードをいちばん狭い幅まで縮めても入りません（最小の幅 ${min} 列）。", "\"${card.label}\" doesn't fit in that row even if the cards there are shrunk to their narrowest width (minimum width ${min} columns). ") +
                     L("ほかの行を選ぶか、先に行き先の行のカードを動かしてください。", "Choose another row, or move cards out of that row first.")
             },
         )
@@ -129,8 +150,9 @@ fun LayoutPane(display: DisplayConfig, onChange: (DisplayConfig) -> Unit) {
     Field {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ActionButton(L("自動の並べ方に戻す", "Back to automatic arrangement"), {
-                val message = CardLayout.autoMessage(display, area)
-                if (message != null) blocked = L("自動の並べ方に戻せません", "Can't go back to automatic arrangement") to message else onChange(display.copy(cardLayout = emptyList()))
+                val message = if (portrait) null else CardLayout.autoMessage(display, area)
+                if (message != null) blocked = L("自動の並べ方に戻せません", "Can't go back to automatic arrangement") to message
+                else onChange(CardLayout.withLayout(display, portrait, emptyList()))
             }, enabled = custom)
             StatusText(if (custom) L("自分で決めた配置です", "Custom layout") else L("いまは自動で並べています（幅や場所を動かすと、自分で決めた配置になります）", "Arranged automatically (moving widths or positions makes it a custom layout)"))
         }
@@ -141,7 +163,7 @@ fun LayoutPane(display: DisplayConfig, onChange: (DisplayConfig) -> Unit) {
     Notice(L("カードを長押しすると持ち上がります。そのまま動かして、入れたい行の入れたい位置で離してください。行き先の行に空きが足りなければ、その行のカードを最小の幅まで縮めて入れます。それでも入らない行では、差し込む位置の線が赤くなり、離しても元に戻ります。", "Long-press a card to pick it up, then drag it and release it at the position you want. If the target row lacks space, its cards are shrunk to their minimum width. If it still doesn't fit, the insertion line turns red and the card returns when released."))
     Notice(L("カードを枠の外まで動かして離すと、そのカードをダッシュボードから外します（非表示になり、下の「使っていないカード」に移ります）。「使っていないカード」を長押しして枠の中へ動かすと、そのカードを足せます。", "Drag a card outside the frame and release to remove it from the dashboard (it's hidden and moves to \"Unused cards\" below). Long-press an unused card and drag it into the frame to add it."))
     Notice(L("カードは、それ以上狭めると中身が崩れる幅（最小の幅）より狭くはできません。カードを表示するとき、空きが足りなければほかのカードを最小の幅まで縮めて入れます。それでも入らないときは、そのカードは表示できません（理由をお知らせします）。", "Cards can't be narrower than their minimum width (below which content breaks). When showing a card, other cards shrink to their minimum width if needed. If it still doesn't fit, the card can't be shown (you'll be told why)."))
-    Notice(L("縦向きの画面では、この配置の順番のまま 2 列に並べます（幅と高さは使いません）。", "On portrait screens, cards are placed in 2 columns in this order (widths and heights aren't used)."))
+    Notice(L("縦向きは「縦向き」の配置で別に決められます。「自動」のときは、横向きの配置の順番のまま 2 列に並べます（幅と高さは使いません）。", "Portrait can have its own layout under \"Portrait\". With automatic arrangement, cards are placed in 2 columns in the landscape order (widths and heights aren't used)."))
 
     blocked?.let { (title, message) ->
         AlertDialog(
@@ -157,6 +179,7 @@ fun LayoutPane(display: DisplayConfig, onChange: (DisplayConfig) -> Unit) {
 private fun LayoutEditor(
     rows: Rows,
     unused: List<CardLayout.Card>,
+    portrait: Boolean,
     onChange: (Rows) -> Unit,
     onAdd: (Rows, CardLayout.Card) -> Unit,
     onRemove: (Rows, CardLayout.Card) -> Unit,
@@ -165,7 +188,8 @@ private fun LayoutEditor(
     val accent = LocalAccent.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val count = maxOf(CardLayout.LAYOUT_ROWS, rows.size)
+    val limit = CardLayout.layoutRows(portrait)
+    val count = maxOf(limit, rows.size)
     val latestRows by rememberUpdatedState(rows)
     val latestUnused by rememberUpdatedState(unused)
     val latestChange by rememberUpdatedState(onChange)
@@ -216,13 +240,13 @@ private fun LayoutEditor(
             val before = placed.filter { (it.col + it.span / 2f) * columnPx < m.at.x }
             val index = before.size
             val col = before.lastOrNull()?.let { it.col + it.span } ?: 0
-            val next = if (m.fromTray) CardLayout.insert(current, m.card, row, index)
-            else CardLayout.move(current, m.row, m.index, row, index)
+            val next = if (m.fromTray) CardLayout.insert(current, m.card, row, index, limit, portrait)
+            else CardLayout.move(current, m.row, m.index, row, index, limit, portrait)
             return Drop(row, index, col, next != null)
         }
 
         // 掴む位置は編集欄全体の座標で判定する（動いていくカードやつまみに付けると、その座標系でずれが返ってくる）
-        val gestures = Modifier.pointerInput(columnPx, count, perLine) {
+        val gestures = Modifier.pointerInput(columnPx, count, perLine, portrait) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val current = latestRows
@@ -250,7 +274,7 @@ private fun LayoutEditor(
                     moving = null
                     drop = null
                     if (!finished || target == null || target.row < 0) return@awaitEachGesture
-                    val next = CardLayout.insert(latestRows, card, target.row, target.index)
+                    val next = CardLayout.insert(latestRows, card, target.row, target.index, limit, portrait)
                     if (next == null) latestRejected(card) else latestAdd(next, card)
                     return@awaitEachGesture
                 }
@@ -275,7 +299,7 @@ private fun LayoutEditor(
                     resizing = r to index
                     var moved = start.position.x - down.position.x
                     fun apply() {
-                        val next = CardLayout.resize(current, r, index, (moved / columnPx).roundToInt())
+                        val next = CardLayout.resize(current, r, index, (moved / columnPx).roundToInt(), limit, portrait)
                         if (next != latestRows) latestChange(next)
                     }
                     apply()
@@ -294,7 +318,7 @@ private fun LayoutEditor(
                     resizing = r to index
                     var moved = start.position.y - down.position.y
                     fun apply() {
-                        val next = CardLayout.setHeight(current, r, index, below.height + (moved / pitchPx).roundToInt())
+                        val next = CardLayout.setHeight(current, r, index, below.height + (moved / pitchPx).roundToInt(), limit)
                         if (next != latestRows) latestChange(next)
                     }
                     apply()
@@ -331,7 +355,7 @@ private fun LayoutEditor(
                     return@awaitEachGesture
                 }
                 if (target.row == m.row && target.index == m.index) return@awaitEachGesture
-                val next = CardLayout.move(latestRows, m.row, m.index, target.row, target.index)
+                val next = CardLayout.move(latestRows, m.row, m.index, target.row, target.index, limit, portrait)
                 if (next == null) latestRejected(m.card) else latestChange(next)
             }
         }
@@ -381,7 +405,7 @@ private fun LayoutEditor(
             placed.forEach { p ->
                 val index = shown[p.row].indexOfFirst { it.card == p.card }
                 LayoutCard(
-                    p.card, p.span, p.height,
+                    p.card, p.span, p.height, CardLayout.minSpan(p.card, portrait),
                     Modifier.offset(x = column * p.col + CARD_GAP / 2, y = (ROW_HEIGHT + ROW_GAP) * p.row + 6.dp)
                         .size(column * p.span - CARD_GAP, cardHeight(p.height)),
                     highlight = m == null && resizing == p.row to index,
@@ -399,7 +423,7 @@ private fun LayoutEditor(
             unused.forEachIndexed { i, card ->
                 if (m != null && m.fromTray && m.card == card) return@forEachIndexed
                 TrayChip(
-                    card,
+                    card, CardLayout.defaultSpan(card, portrait),
                     Modifier.offset(x = (CHIP_WIDTH + CHIP_GAP) * (i % perLine), y = trayTop + (CHIP_HEIGHT + CHIP_GAP) * (i / perLine))
                         .size(CHIP_WIDTH, CHIP_HEIGHT),
                 )
@@ -407,10 +431,10 @@ private fun LayoutEditor(
 
             // 指に付いてくるカード（枠の外では「離すと外す」）
             if (m != null) {
-                val tile = if (m.fromTray) CardLayout.Tile(m.card, m.card.span) else rows[m.row][m.index]
+                val tile = if (m.fromTray) CardLayout.Tile(m.card, CardLayout.defaultSpan(m.card, portrait)) else rows[m.row][m.index]
                 val removing = drop?.remove == true
                 LayoutCard(
-                    tile.card, tile.span, if (m.fromTray || removing) 1 else tile.height,
+                    tile.card, tile.span, if (m.fromTray || removing) 1 else tile.height, CardLayout.minSpan(tile.card, portrait),
                     Modifier
                         .offset { IntOffset((m.at.x - m.grab.x).roundToInt(), (m.at.y - m.grab.y).roundToInt()) }
                         .size(column * tile.span - CARD_GAP, cardHeight(if (m.fromTray || removing) 1 else tile.height))
@@ -446,13 +470,14 @@ private fun LayoutCard(
     card: CardLayout.Card,
     span: Int,
     height: Int,
+    minSpan: Int,
     modifier: Modifier,
     highlight: Boolean,
     grip: Boolean,
     removing: Boolean = false,
 ) {
     val accent = LocalAccent.current
-    val atMin = span <= card.min
+    val atMin = span <= minSpan
     Box(
         modifier
             .clip(RoundedCornerShape(8.dp))
@@ -494,7 +519,7 @@ private fun LayoutCard(
 
 /** 「使っていないカード」の 1 枚。 */
 @Composable
-private fun TrayChip(card: CardLayout.Card, modifier: Modifier) {
+private fun TrayChip(card: CardLayout.Card, span: Int, modifier: Modifier) {
     Box(
         modifier
             .clip(RoundedCornerShape(8.dp))
@@ -504,7 +529,7 @@ private fun TrayChip(card: CardLayout.Card, modifier: Modifier) {
     ) {
         Column {
             Text(card.label, color = Wd.Text2, fontSize = 12.tu, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(L("${card.span} 列", "${card.span} cols"), color = Wd.Text3, fontSize = 10.5f.tu, maxLines = 1)
+            Text(L("$span 列", "$span cols"), color = Wd.Text3, fontSize = 10.5f.tu, maxLines = 1)
         }
     }
 }

@@ -18,10 +18,12 @@
   var trainSelected = [];
   var railwayChoices = [];
   var saving = false;
-  // カードの配置。layoutSaved は保存する配置（空なら自動）、layoutRows は画面に描く横向きの並び（自動のときも幅つき）
-  var layoutSaved = [];
-  var layoutRows = [];
-  var layoutAutoMessage = null;
+  // カードの配置。saved は保存する配置（空なら自動）、rows は画面に描く並び（自動のときも幅つき）、auto は自動へ戻せないときの理由
+  // 横向き（L）と縦向き（P）で別々に持つ。いま編集している向きは layoutMode
+  var LS = { L: { saved: [], rows: [], auto: null }, P: { saved: [], rows: [], auto: null } };
+  var layoutMode = "L";
+  // スマートホームのカードに出さない機器（service:id）。機器の一覧は /api/state の home.devices
+  var homeHidden = [];
 
   function api(path, options) {
     options = options || {};
@@ -108,7 +110,12 @@
     display.cardOpacity = Number($("cardOpacity").value) / 100;
     display.cardColor = $("cardColor").value;
     display.cardRadius = Number($("cardRadius").value);
+    display.weatherFx = $("weatherFx").value;
+    display.hamsterFps = Number($("hamsterFps").value);
+    display.globeFps = Number($("globeFps").value);
+    display.weatherFxLevel = Number($("weatherFxLevel").value);
     display.burnInShiftEnabled = $("burnIn").checked;
+    display.voiceEnabled = $("voiceEnabled").checked;
     display.fullscreenShiftEnabled = $("fullscreenShift").checked;
     display.normalBrightness = Number($("normalBrightness").value) / 100;
     display.idleDimEnabled = $("idleDimEnabled").checked;
@@ -118,7 +125,8 @@
     display.clockDateFormat = $("clockDateFormat").value;
     display.hourlyMode = $("hourlyMode").value;
     display.language = $("language").value;
-    display.cardLayout = layoutSaved;
+    display.cardLayout = LS.L.saved;
+    display.cardLayoutPortrait = LS.P.saved;
     // data-w の付いたチェックボックスはすべて display の真偽値
     var boxes = document.querySelectorAll("input[data-w]");
     for (var i = 0; i < boxes.length; i++) display[boxes[i].getAttribute("data-w")] = boxes[i].checked;
@@ -126,6 +134,20 @@
     var wx = document.querySelectorAll("input[data-wx]");
     display.weatherFields = [];
     for (var j = 0; j < wx.length; j++) if (wx[j].checked) display.weatherFields.push(wx[j].getAttribute("data-wx"));
+
+    // プライバシーモードで伏せるカード（並びは配置の順）
+    var pv = document.querySelectorAll("select[data-pv]");
+    display.privacyCards = [];
+    display.privacyMasked = [];
+    for (var p = 0; p < pv.length; p++) {
+      if (pv[p].value === "hide") display.privacyCards.push(pv[p].getAttribute("data-pv"));
+      else if (pv[p].value === "mask") display.privacyMasked.push(pv[p].getAttribute("data-pv"));
+    }
+    display.privacyAuto = {
+      scheduleFrom: $("privacyFrom").value.trim(),
+      scheduleTo: $("privacyTo").value.trim(),
+      autoOffMinutes: parseInt($("privacyAutoOff").value, 10) || 0
+    };
 
     var units = copy(config.units);
     units.clock24h = $("clock24").value === "true";
@@ -188,7 +210,8 @@
     var photos = {
       enabled: $("photosEnabled").checked,
       intervalSec: Number($("photosInterval").value) || 60,
-      shuffle: $("photosShuffle").checked
+      shuffle: $("photosShuffle").checked,
+      screensaverStyle: $("photosStyle").value
     };
     if ($("photosUrl").value) photos.albumUrl = $("photosUrl").value;
 
@@ -213,14 +236,21 @@
       showRepos: $("githubShowRepos").checked
     };
     if ($("githubToken").value) github.token = $("githubToken").value;
+    var home = {
+      intervalMin: Number($("homeInterval").value) || 5,
+      hidden: homeHidden.slice()
+    };
+    if ($("homeRemoToken").value) home.remoToken = $("homeRemoToken").value;
+    if ($("homeSbToken").value) home.switchbotToken = $("homeSbToken").value;
+    if ($("homeSbSecret").value) home.switchbotSecret = $("homeSbSecret").value;
 
     return {
       settings: {
         location: pendingLocation || config.location,
         units: units,
         display: display,
-        disaster: { enabled: $("disasterEnabled").checked, minIntensity: $("minIntensity").value },
-        feed: { enabled: $("feedEnabled").checked, urls: urls, maxItems: Number($("feedMax").value) },
+        disaster: { enabled: $("disasterEnabled").checked, minIntensity: $("minIntensity").value, quakeAlert: $("quakeAlert").checked, quakeAlertLevel: Number($("quakeAlertLevel").value) },
+        feed: { enabled: $("feedEnabled").checked, urls: urls, maxItems: Number($("feedMax").value), showSummary: $("feedShowSummary").checked, autoPageSec: Number($("feedAutoPage").value) },
         notifications: notifications,
         stocks: { symbols: stocks, range: $("stocksRange").value },
         countdown: { builtins: builtins, custom: custom },
@@ -238,6 +268,7 @@
       memo: memo,
       ships: ships,
       github: github,
+      home: home,
       widgets: window.DashWidgets.collect(),
       spotify: { enabled: $("spotifyEnabled").checked, clientId: $("spotifyClientId").value.trim(), saveLyrics: $("spotifySaveLyrics").checked }
     };
@@ -295,8 +326,13 @@
     $("cardColor").value = d.cardColor || "";
     $("cardOpacity").value = Math.round((d.cardOpacity == null ? 0.6 : d.cardOpacity) * 100);
     $("cardRadius").value = d.cardRadius == null ? 18 : d.cardRadius;
+    $("weatherFx").value = d.weatherFx || "off";
+    $("hamsterFps").value = String(d.hamsterFps || 15);
+    $("globeFps").value = String(d.globeFps || 10);
+    $("weatherFxLevel").value = d.weatherFxLevel || 2;
     renderWallpaper();
     $("burnIn").checked = d.burnInShiftEnabled;
+    $("voiceEnabled").checked = !!d.voiceEnabled;
     $("fullscreenShift").checked = d.fullscreenShiftEnabled !== false;
     $("normalBrightness").value = Math.round(d.normalBrightness * 100);
     $("idleDimEnabled").checked = d.idleDimEnabled !== false;
@@ -359,6 +395,7 @@
     $("photosUrl").placeholder = ph.albumUrlSet ? L("設定済み（変更する場合のみ入力）", "Set (enter only to change)") : "https://photos.icloud.com/shared/album/…";
     $("photosInterval").value = String(ph.intervalSec || 60);
     $("photosShuffle").checked = ph.shuffle !== false;
+    $("photosStyle").value = ph.screensaverStyle || "plain";
 
     var sh = config.ships || {};
     $("shipKey").value = "";
@@ -374,7 +411,38 @@
     $("githubShowProfile").checked = gh.showProfile !== false;
     $("githubShowGraph").checked = gh.showGraph !== false;
     $("githubShowRepos").checked = gh.showRepos !== false;
+    var hm = config.home || {};
+    $("homeRemoToken").value = "";
+    $("homeSbToken").value = "";
+    $("homeSbSecret").value = "";
+    $("homeRemoToken").placeholder = hm.remoSet ? L("設定済み（変更する場合のみ入力）", "Set (enter only to change)") : L("未設定", "Not set");
+    $("homeSbToken").placeholder = hm.switchbotSet ? L("設定済み（変更する場合のみ入力）", "Set (enter only to change)") : L("未設定", "Not set");
+    $("homeSbSecret").placeholder = hm.switchbotSet ? L("設定済み（変更する場合のみ入力）", "Set (enter only to change)") : L("未設定", "Not set");
+    $("homeInterval").value = String(hm.intervalMin || 5);
+    homeHidden = (hm.hidden || []).slice();
 
+    var pvBox = $("privacyCards");
+    pvBox.innerHTML = "";
+    (config.choices.cards || []).forEach(function (c) {
+      var lab = document.createElement("label");
+      lab.className = "toggle";
+      var sel = document.createElement("select");
+      sel.setAttribute("data-pv", c.id);
+      [["", L("そのまま", "Show")], ["mask", L("ぼかす", "Blur")], ["hide", L("全部伏せる", "Hide")]].forEach(function (o) {
+        var op = document.createElement("option");
+        op.value = o[0];
+        op.textContent = o[1];
+        sel.appendChild(op);
+      });
+      sel.value = (d.privacyCards || []).indexOf(c.id) >= 0 ? "hide" : ((d.privacyMasked || []).indexOf(c.id) >= 0 ? "mask" : "");
+      lab.appendChild(sel);
+      lab.appendChild(document.createTextNode(" " + c.label));
+      pvBox.appendChild(lab);
+    });
+    var pa = d.privacyAuto || {};
+    $("privacyFrom").value = pa.scheduleFrom || "";
+    $("privacyTo").value = pa.scheduleTo || "";
+    $("privacyAutoOff").value = String(pa.autoOffMinutes || 0);
     var wx = document.querySelectorAll("input[data-wx]");
     for (var w = 0; w < wx.length; w++) wx[w].checked = d.weatherFields.indexOf(wx[w].getAttribute("data-wx")) >= 0;
     var boxes = document.querySelectorAll("input[data-w]");
@@ -383,10 +451,14 @@
 
     $("disasterEnabled").checked = config.disaster.enabled;
     $("minIntensity").value = config.disaster.minIntensity;
+    $("quakeAlert").checked = !!config.disaster.quakeAlert;
+    $("quakeAlertLevel").value = String(config.disaster.quakeAlertLevel || 4);
 
     $("feedEnabled").checked = config.feed.enabled;
     $("feedUrls").value = (config.feed.urls || []).join("\n");
     $("feedMax").value = config.feed.maxItems;
+    $("feedShowSummary").checked = config.feed.showSummary !== false;
+    $("feedAutoPage").value = String(config.feed.autoPageSec == null ? 15 : config.feed.autoPageSec);
 
     $("memoEnabled").checked = config.memo.enabled;
     $("memoEndpoint").value = config.memo.endpoint;
@@ -410,7 +482,8 @@
     renderLan();
     updateRangeLabels();
     window.DashWidgets.render(config);
-    layoutSaved = copyRows(d.cardLayout || []);
+    LS.L.saved = copyRows(d.cardLayout || []);
+    LS.P.saved = copyRows(d.cardLayoutPortrait || []);
     baseline = JSON.stringify(collect());
     updateDirty();
     checkLayout(collect().settings.display, collect().settings.display, true);
@@ -448,7 +521,7 @@
     $("lanToggle").textContent = on ? L("LAN 公開を無効にする", "Disable LAN access") : L("LAN 公開を有効にする", "Enable LAN access");
     var url = device && device.lanUrl;
     setStatus("lanStatus", on
-      ? (url ? L("公開中 — 他の端末のブラウザで ", "Shared — open ") + url + L(" を開き、PIN でログインしてください", " in a browser on another device and sign in with the PIN") : L("公開中 — Wi-Fi の IP アドレスを取得できません", "Shared — can't get the Wi-Fi IP address"))
+      ? (url ? L("公開中 — 他の端末のブラウザで ", "Shared — open ") + url + L(" を開き、PIN でログインしてください（スマホのリモコンは " + url.replace("/settings", "/remote") + "）", " in a browser on another device and sign in with the PIN (phone remote: " + url.replace("/settings", "/remote") + ")") : L("公開中 — Wi-Fi の IP アドレスを取得できません", "Shared — can't get the Wi-Fi IP address"))
       : (config.lan.pinSet ? L("この端末と USB の PC からだけ開けます（PIN 設定済み）", "Only this device and a USB-connected PC can open it (PIN set)") : L("この端末と USB の PC からだけ開けます（PIN 未設定）", "Only this device and a USB-connected PC can open it (no PIN)")),
       on ? "ok" : "");
   }
@@ -459,6 +532,7 @@
     $("noticeVolumeValue").textContent = $("noticeVolume").value + "%";
     $("cardOpacityValue").textContent = $("cardOpacity").value + "%";
     $("cardRadiusValue").textContent = $("cardRadius").value + " dp";
+    $("weatherFxLevelValue").textContent = $("weatherFxLevel").value;
     var cards = document.querySelectorAll(".radius-card");
     for (var i = 0; i < cards.length; i++) cards[i].style.borderRadius = $("cardRadius").value + "px";
   }
@@ -467,6 +541,7 @@
   $("noticeVolume").addEventListener("input", updateRangeLabels);
   $("cardOpacity").addEventListener("input", updateRangeLabels);
   $("cardRadius").addEventListener("input", updateRangeLabels);
+  $("weatherFxLevel").addEventListener("input", updateRangeLabels);
   $("spotifyClientId").addEventListener("input", renderSpotify);
 
   function renderDevice() {
@@ -514,6 +589,14 @@
       else if (gs.lastError && !gs.fetchedAt) setStatus("githubStatus", L("エラー: ", "Error: ") + gs.lastError, "err");
       else if (gs.fetchedAt > 0) setStatus("githubStatus", L("取得できています", "Fetching OK") + (gs.lastError ? " (" + gs.lastError + ")" : ""), gs.lastError ? "warn" : "ok");
       else setStatus("githubStatus", L("まだ取得していません —「全て保存」のあと少し待ってください", "Not fetched yet — wait a moment after Save all"));
+
+      var hs = (s && s.home) || {};
+      renderHomeDevices(hs.devices || []);
+      if (!config.home || (!config.home.remoSet && !config.home.switchbotSet)) setStatus("homeStatus", L("トークンを入れて「全て保存」してください", "Enter a token and press Save all"));
+      else if (!config.display.showHome) setStatus("homeStatus", L("カードを表示しているときだけ取得します", "Fetched only while the card is shown"));
+      else if (hs.lastError && !hs.fetchedAt) setStatus("homeStatus", L("エラー: ", "Error: ") + hs.lastError, "err");
+      else if (hs.fetchedAt > 0) setStatus("homeStatus", L("取得できています（", "Fetching OK (") + (hs.devices || []).length + L(" 台）", " devices)") + (hs.lastError ? " (" + hs.lastError + ")" : ""), hs.lastError ? "warn" : "ok");
+      else setStatus("homeStatus", L("まだ取得していません —「全て保存」のあと少し待ってください", "Not fetched yet — wait a moment after Save all"));
 
       var tr = (s && s.train) || {};
       if (!config.train || !config.train.enabled) setStatus("trainStatus", L("取得は無効です", "Fetching is off"));
@@ -614,6 +697,28 @@
     });
   }
 
+  function renderHomeDevices(devices) {
+    var root = $("homeDevices");
+    root.innerHTML = "";
+    $("homeDevicesHint").style.display = devices.length ? "none" : "";
+    devices.forEach(function (d) {
+      var key = d.service + ":" + d.id;
+      var label = document.createElement("label");
+      label.className = "toggle";
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = homeHidden.indexOf(key) < 0;
+      box.addEventListener("change", function () {
+        homeHidden = homeHidden.filter(function (k) { return k !== key; });
+        if (!box.checked) homeHidden.push(key);
+        updateDirty();
+      });
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(" " + d.name + " (" + d.kind + ")"));
+      root.appendChild(label);
+    });
+  }
+
   /**
    * タブレットに配置を合わせ直してもらう（判定と並べ方はアプリの CardLayout.adjust と同じ）。
    * 収まるならその配置を下書きにし、収まらないなら false を返す。[keep] のときは保存する配置を変えず、描く並びだけ受け取る。
@@ -622,9 +727,14 @@
     return api("/api/layout/check", { method: "POST", body: JSON.stringify({ before: before, after: after }) })
       .then(function (r) {
         if (!r.ok) return r;
-        if (!keep) layoutSaved = copyRows(r.layout || []);
-        layoutRows = copyRows(r.rows || []);
-        layoutAutoMessage = r.autoMessage || null;
+        if (!keep) {
+          LS.L.saved = copyRows(r.layout || []);
+          LS.P.saved = copyRows(r.layoutPortrait || []);
+        }
+        LS.L.rows = copyRows(r.rows || []);
+        LS.P.rows = copyRows(r.rowsPortrait || []);
+        LS.L.auto = r.autoMessage || null;
+        LS.P.auto = null;
         renderLayout();
         updateDirty();
         return r;
@@ -632,7 +742,19 @@
   }
 
   var COLUMNS = 24;
-  function layoutLimit() { return (config.choices && config.choices.layoutRows) || 4; }
+  function layoutLimit() {
+    var c = config.choices || {};
+    return layoutMode === "P" ? (c.portraitRows || 8) : (c.layoutRows || 4);
+  }
+  /** 向きごとの最小の幅（アプリの CardLayout.minSpan と同じ。縦向きは 1.7 倍の切り上げ） */
+  function minOf(id) {
+    var min = cardInfo(id).min;
+    return layoutMode === "P" ? Math.min(COLUMNS, Math.floor((min * 170 + 99) / 100)) : min;
+  }
+  /** 向きごとの既定の幅（アプリの CardLayout.defaultSpan と同じ。縦向きは半分、時間別予報だけ全幅） */
+  function defSpan(id) {
+    return layoutMode === "P" ? (id === "HOURLY" ? COLUMNS : COLUMNS / 2) : cardInfo(id).span;
+  }
 
   /**
    * 各カードの位置（アプリの CardLayout.positions と同じ）。行の中では左から詰め、上の行から縦に伸びてきたカードの列は飛ばす。
@@ -687,14 +809,14 @@
     if (delta > 0) {
       var grow = delta;
       if (next < out.length) {
-        var take = Math.max(0, Math.min(grow, out[next].span - cardInfo(out[next].card).min));
+        var take = Math.max(0, Math.min(grow, out[next].span - minOf(out[next].card)));
         out[next].span -= take;
         out[index].span += take;
         grow -= take;
       }
       out[index].span += Math.max(0, Math.min(grow, COLUMNS - total()));
     } else if (delta < 0) {
-      var shrink = Math.max(0, Math.min(-delta, out[index].span - cardInfo(out[index].card).min));
+      var shrink = Math.max(0, Math.min(-delta, out[index].span - minOf(out[index].card)));
       out[index].span -= shrink;
       if (next < out.length) out[next].span += shrink;
     }
@@ -737,8 +859,8 @@
    */
   function squeezeRow(row, card, want, at, height, cap) {
     var out = copyRows([row])[0];
-    var min = cardInfo(card).min;
-    var excess = function (x) { return x.span - cardInfo(x.card).min; };
+    var min = minOf(card);
+    var excess = function (x) { return x.span - minOf(x.card); };
     var widest = function () { return out.slice().sort(function (p, q) { return excess(q) - excess(p); })[0]; };
     var total = function () { return out.reduce(function (a, x) { return a + x.span; }, 0); };
     while (cap - total() < min) widest().span--;
@@ -762,11 +884,11 @@
     var at = Math.max(0, Math.min(toIndex, target.length));
     var cap = capacity(grid, toRow);
     var used = target.reduce(function (a, x) { return a + x.span; }, 0);
-    var mins = target.reduce(function (a, x) { return a + cardInfo(x.card).min; }, 0);
+    var mins = target.reduce(function (a, x) { return a + minOf(x.card); }, 0);
     function attempt(t) {
       var row;
       if (cap - used >= t.span) { row = copyRows([target])[0]; row.splice(at, 0, t); }
-      else if (cap - mins >= cardInfo(t.card).min) row = squeezeRow(target, t.card, t.span, at, t.height, cap);
+      else if (cap - mins >= minOf(t.card)) row = squeezeRow(target, t.card, t.span, at, t.height, cap);
       else return null;
       var next = copyRows(grid);
       next[toRow] = row;
@@ -803,7 +925,7 @@
 
   /** 使っていないカードを足す（元の幅で。足りなければほかを縮める）。 */
   function insertCard(rows, card, toRow, toIndex) {
-    return putAt(rows, { card: card, span: cardInfo(card).span, height: 1 }, toRow, toIndex);
+    return putAt(rows, { card: card, span: defSpan(card), height: 1 }, toRow, toIndex);
   }
 
   /** カードの表示のチェックボックス（「使っていないカード」はここが外れているもの）。 */
@@ -827,7 +949,7 @@
     name.className = "lay-name";
     name.textContent = info.label;
     var width = document.createElement("div");
-    var min = span <= info.min;
+    var min = span <= minOf(info.id);
     width.className = "lay-span" + (removing ? " bad" : min ? " min" : "");
     width.textContent = removing ? L("離すと外します", "Release to remove") : span + L(" 列", " cols") + (height > 1 ? " × " + height + L(" 行", " rows") : "") + (min ? L("（最小）", " (min)") : "");
     card.appendChild(name);
@@ -837,11 +959,11 @@
 
   function renderLayout() {
     var root = $("layoutEditor");
-    var count = Math.max(layoutLimit(), layoutRows.length);
+    var count = Math.max(layoutLimit(), LS[layoutMode].rows.length);
     root.innerHTML = "";
     root.style.height = (count * ROW_H + (count - 1) * ROW_GAP) + "px";
     // 動かしている最中は、元の場所からそのカードを抜いて描く（差し込む位置の線と揃えるため）
-    var shown = move && move.started && !move.tray ? removeCard(layoutRows, move.row, move.index) : layoutRows;
+    var shown = move && move.started && !move.tray ? removeCard(LS[layoutMode].rows, move.row, move.index) : LS[layoutMode].rows;
     var placed = placedOf(shown);
     for (var r = 0; r < count; r++) {
       var el = document.createElement("div");
@@ -922,18 +1044,25 @@
       chip.setAttribute("data-card", c.id);
       chip.innerHTML = '<div class="lay-name"></div><div class="lay-span"></div>';
       chip.firstChild.textContent = c.label;
-      chip.lastChild.textContent = c.span + L(" 列", " cols");
+      chip.lastChild.textContent = defSpan(c.id) + L(" 列", " cols");
       tray.appendChild(chip);
     });
 
-    var custom = layoutSaved.length > 0;
+    $("layoutTabL").className = "ghost" + (layoutMode === "L" ? " active" : "");
+    $("layoutTabP").className = "ghost" + (layoutMode === "P" ? " active" : "");
+    $("layoutHint").textContent = layoutMode === "P"
+      ? L("縦向きの配置です。行は " + layoutLimit() + " 行まで（足りなければ縦にスクロールします）。幅は画面を " + COLUMNS + " 等分した列の単位、高さは行の単位で変わります。縦向きは画面の幅が狭いので、最小の幅は横向きより広くなります。",
+          "Portrait layout. Up to " + layoutLimit() + " rows (the screen scrolls vertically if needed). Widths change in columns (the screen is divided into " + COLUMNS + "); heights in rows. Portrait screens are narrower, so minimum widths are larger than in landscape.")
+      : L("行は " + layoutLimit() + " 行で固定です。幅は画面を " + COLUMNS + " 等分した列の単位、高さは行の単位で変わります。",
+          "There are always " + layoutLimit() + " rows. Widths change in columns (the screen is divided into " + COLUMNS + "), heights in rows.");
+    var custom = LS[layoutMode].saved.length > 0;
     $("layoutAuto").disabled = !custom;
     setStatus("layoutMode", custom ? L("自分で決めた配置です", "Custom layout") : L("いまは自動で並べています（幅や場所を動かすと、自分で決めた配置になります）", "Arranged automatically (moving widths or positions makes it a custom layout)"));
   }
 
   function commitRows(rows) {
-    layoutRows = rows;
-    layoutSaved = trimRows(copyRows(rows));
+    LS[layoutMode].rows = rows;
+    LS[layoutMode].saved = trimRows(copyRows(rows));
     renderLayout();
     updateDirty();
   }
@@ -944,16 +1073,16 @@
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
       return { row: -1, index: 0, col: 0, fits: !move.tray, remove: !move.tray };
     }
-    var count = Math.max(layoutLimit(), layoutRows.length);
+    var count = Math.max(layoutLimit(), LS[layoutMode].rows.length);
     var r = Math.max(0, Math.min(count - 1, Math.floor((y - rect.top) / (ROW_H + ROW_GAP))));
     var col = rect.width / COLUMNS;
-    var base = move.tray ? layoutRows : removeCard(layoutRows, move.row, move.index);
+    var base = move.tray ? LS[layoutMode].rows : removeCard(LS[layoutMode].rows, move.row, move.index);
     var index = 0, mark = 0;
     placedOf(base).forEach(function (p) {
       if (p.row !== r) return;
       if (rect.left + (p.col + p.span / 2) * col < x) { index++; mark = p.col + p.span; }
     });
-    var next = move.tray ? insertCard(layoutRows, move.card, r, index) : moveCard(layoutRows, move.row, move.index, r, index);
+    var next = move.tray ? insertCard(LS[layoutMode].rows, move.card, r, index) : moveCard(LS[layoutMode].rows, move.row, move.index, r, index);
     return { row: r, index: index, col: mark, fits: next !== null, remove: false };
   }
 
@@ -979,7 +1108,7 @@
         x: e.clientX,
         y: e.clientY,
         column: $("layoutEditor").getBoundingClientRect().width / COLUMNS,
-        start: copyRows(layoutRows)
+        start: copyRows(LS[layoutMode].rows)
       };
       renderLayout();
       return;
@@ -987,7 +1116,7 @@
     var card = e.target.closest ? e.target.closest(".lay-card") : null;
     if (!card) return;
     var row = Number(card.getAttribute("data-row")), index = Number(card.getAttribute("data-index"));
-    startMove(e, card, { tray: false, row: row, index: index, card: layoutRows[row][index].card });
+    startMove(e, card, { tray: false, row: row, index: index, card: LS[layoutMode].rows[row][index].card });
   });
   $("layoutTray").addEventListener("pointerdown", function (e) {
     var chip = e.target.closest ? e.target.closest(".lay-chip") : null;
@@ -995,7 +1124,7 @@
     var id = chip.getAttribute("data-card");
     startMove(e, chip, { tray: true, row: -1, index: -1, card: id });
     // 置き場の札は小さいので、持ち上げたら枠の中の元の幅の大きさにする
-    move.width = $("layoutEditor").getBoundingClientRect().width / COLUMNS * cardInfo(id).span - 6;
+    move.width = $("layoutEditor").getBoundingClientRect().width / COLUMNS * defSpan(id) - 6;
     move.height = ROW_H - INSET * 2;
     move.dx = Math.min(move.dx, move.width / 2);
   });
@@ -1004,7 +1133,7 @@
       var next = drag.axis === "x"
         ? resizeIn(drag.start, drag.row, drag.index, Math.round((e.clientX - drag.x) / drag.column))
         : setHeight(drag.start, drag.row, drag.index, (drag.start[drag.row][drag.index].height || 1) + Math.round((e.clientY - drag.y) / (ROW_H + ROW_GAP)));
-      if (JSON.stringify(next) === JSON.stringify(layoutRows)) return;
+      if (JSON.stringify(next) === JSON.stringify(LS[layoutMode].rows)) return;
       commitRows(next);
       return;
     }
@@ -1022,8 +1151,8 @@
     }
     var drop = dropAt(e.clientX, e.clientY);
     var info = cardInfo(move.card);
-    var span = move.tray ? info.span : layoutRows[move.row][move.index].span;
-    var height = move.tray || drop.remove ? 1 : layoutRows[move.row][move.index].height || 1;
+    var span = move.tray ? defSpan(info.id) : LS[layoutMode].rows[move.row][move.index].span;
+    var height = move.tray || drop.remove ? 1 : LS[layoutMode].rows[move.row][move.index].height || 1;
     var content = cardEl(info, span, height, drop.remove);
     move.ghost.innerHTML = content.innerHTML;
     move.ghost.className = "lay-card lay-ghost" + (drop.remove ? " removing" : "");
@@ -1051,13 +1180,13 @@
     if (d.remove) {
       // 枠の外で離したら外す（非表示にする）
       cardBox(m.card).checked = false;
-      commitRows(removeCard(layoutRows, m.row, m.index));
+      commitRows(removeCard(LS[layoutMode].rows, m.row, m.index));
       return;
     }
-    var next = m.tray ? insertCard(layoutRows, m.card, d.row, d.index) : moveCard(layoutRows, m.row, m.index, d.row, d.index);
+    var next = m.tray ? insertCard(LS[layoutMode].rows, m.card, d.row, d.index) : moveCard(LS[layoutMode].rows, m.row, m.index, d.row, d.index);
     if (!next) {
       renderLayout();
-      alert(L("ここには入りません\n\n「", "It doesn't fit here\n\n\"") + info.label + L("」は、行き先の行のカードをいちばん狭い幅まで縮めても入りません（最小の幅 ", "\" doesn't fit in that row even if the cards there are shrunk to their narrowest width (minimum width ") + info.min +
+      alert(L("ここには入りません\n\n「", "It doesn't fit here\n\n\"") + info.label + L("」は、行き先の行のカードをいちばん狭い幅まで縮めても入りません（最小の幅 ", "\" doesn't fit in that row even if the cards there are shrunk to their narrowest width (minimum width ") + minOf(info.id) +
         L(" 列）。ほかの行を選ぶか、先に行き先の行のカードを動かしてください。", " cols). Choose another row, or move cards out of that row first."));
       return;
     }
@@ -1067,13 +1196,23 @@
   document.addEventListener("pointerup", endDrag);
   document.addEventListener("pointercancel", endDrag);
 
+  function setLayoutMode(mode) {
+    if (layoutMode === mode) return;
+    layoutMode = mode;
+    move = null;
+    drag = null;
+    renderLayout();
+  }
+  $("layoutTabL").addEventListener("click", function () { setLayoutMode("L"); });
+  $("layoutTabP").addEventListener("click", function () { setLayoutMode("P"); });
+
   $("layoutAuto").addEventListener("click", function () {
-    if (layoutAutoMessage) {
-      alert(L("自動の並べ方に戻せません\n\n", "Can't go back to automatic arrangement\n\n") + layoutAutoMessage);
+    if (LS[layoutMode].auto) {
+      alert(L("自動の並べ方に戻せません\n\n", "Can't go back to automatic arrangement\n\n") + LS[layoutMode].auto);
       return;
     }
     var before = collect().settings.display;
-    layoutSaved = [];
+    LS[layoutMode].saved = [];
     checkLayout(before, collect().settings.display).catch(function () {});
   });
 

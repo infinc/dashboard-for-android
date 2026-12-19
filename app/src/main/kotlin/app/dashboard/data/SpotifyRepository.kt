@@ -10,7 +10,9 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
+import io.ktor.client.request.delete
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
@@ -30,7 +32,7 @@ import java.security.SecureRandom
  * 平文 HTTP の折り返しを認めている。
  *
  * アクセストークンは 1 時間で切れるのでメモリにだけ置き、更新用トークンは設定に保存する。
- * 再生操作は一切しない（読み取りのスコープしか要求しない）。
+ * 再生の操作（再生・一時停止・曲送り）と、再生中の曲の「いいね」ができる。
  */
 class SpotifyRepository(
     private val client: HttpClient,
@@ -103,7 +105,7 @@ class SpotifyRepository(
 
                 HttpStatusCode.OK -> {
                     val dto: NowPlayingDto = response.body()
-                    state = toState(dto)
+                    state = withExtras(toState(dto), token)
                 }
 
                 HttpStatusCode.Unauthorized -> {
@@ -137,11 +139,81 @@ class SpotifyRepository(
                 .takeIf { it.isNotBlank() },
             albumName = item?.album?.name,
             albumImageUrl = image?.url,
+            trackId = item?.id,
             progressMs = dto.progressMs,
             durationMs = item?.durationMs,
             fetchedAt = System.currentTimeMillis(),
             lastError = null,
         )
+    }
+
+    /**
+     * 次の曲（キュー）と「いいね」済みかは、曲が変わったときにだけ取る（5 秒ごとの再生状態とは別に、通信を増やさないため）。
+     * 取れなかったときはその曲のあいだ諦める（毎回叩かない）。
+     */
+    private suspend fun withExtras(base: SpotifyState, token: String): SpotifyState {
+        val id = base.trackId ?: return base
+        if (extras.trackId != id) {
+            var next: String? = null
+            var liked: Boolean? = null
+            var needsReauth = false
+            try {
+                val queue = client.get(QUEUE_URL) { authed(token) }
+                if (queue.status == HttpStatusCode.OK) {
+                    next = queue.body<QueueDto>().queue.firstOrNull()?.let { t ->
+                        val artist = t.artists.mapNotNull { it.name }.joinToString(", ")
+                        listOfNotNull(t.name, artist.takeIf { it.isNotBlank() }).joinToString(" ・ ").takeIf { it.isNotBlank() }
+                    }
+                }
+                val saved = client.get(CONTAINS_URL) { authed(token); parameter("ids", id) }
+                when (saved.status) {
+                    HttpStatusCode.OK -> liked = saved.body<List<Boolean>>().firstOrNull()
+                    // 連携のときに無かったスコープ。再連携すると使える
+                    HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized -> needsReauth = true
+                    else -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Spotify の次の曲・いいねの取得に失敗", e)
+            }
+            extras = Extras(id, next, liked, needsReauth)
+        }
+        return base.copy(nextTrack = extras.next, liked = extras.liked, likeNeedsReauth = extras.needsReauth)
+    }
+
+    private data class Extras(val trackId: String? = null, val next: String? = null, val liked: Boolean? = null, val needsReauth: Boolean = false)
+
+    @Volatile private var extras = Extras()
+
+    /** 再生中の曲を「いいね」する／外す（ライブラリへの保存）。押した瞬間に表示を切り替え、失敗したら戻す。 */
+    suspend fun setLiked(liked: Boolean): Result<Unit> {
+        val config = configStore.get().spotify
+        val id = state.trackId
+        if (!config.enabled || config.refreshToken.isNullOrBlank() || id == null) {
+            return Result.failure(IllegalStateException(L("Spotify が未連携です", "Spotify isn't connected")))
+        }
+        val before = state.liked
+        state = state.copy(liked = liked)
+        extras = extras.copy(liked = liked)
+        return runCatching {
+            val token = validAccessToken(config)
+                ?: throw IllegalStateException(L("トークンを更新できません", "Couldn't refresh the token"))
+            val response: HttpResponse = if (liked) client.put(TRACKS_URL) { authed(token); parameter("ids", id) }
+            else client.delete(TRACKS_URL) { authed(token); parameter("ids", id) }
+            if (response.status.value !in 200..299) {
+                throw IllegalStateException(
+                    when (response.status) {
+                        HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden ->
+                            L("「いいね」の権限がありません。設定画面から連携をやり直してください", "No permission to like tracks. Reconnect from Settings")
+                        else -> "HTTP ${response.status.value}"
+                    },
+                )
+            }
+        }.onFailure {
+            state = state.copy(liked = before)
+            extras = extras.copy(liked = before)
+        }
     }
 
     // ------------------------------------------------------------ 認可
@@ -257,6 +329,7 @@ class SpotifyRepository(
 
     /** 連携を解除する。端末に残る更新用トークンを消すのが主目的。 */
     fun disconnect() {
+        extras = Extras()
         pendingVerifier = null
         accessToken = null
         accessTokenExpiresAt = 0
@@ -324,14 +397,17 @@ class SpotifyRepository(
         const val AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
         const val TOKEN_URL = "https://accounts.spotify.com/api/token"
         const val NOW_PLAYING_URL = "https://api.spotify.com/v1/me/player/currently-playing"
+        const val QUEUE_URL = "https://api.spotify.com/v1/me/player/queue"
+        const val TRACKS_URL = "https://api.spotify.com/v1/me/tracks"
+        const val CONTAINS_URL = "https://api.spotify.com/v1/me/tracks/contains"
 
         /**
          * 再生中の曲を読むためのスコープと、再生・停止・曲送りのためのスコープ。
-         * 履歴やライブラリ、プレイリストには触らない。
+         * 「いいね」（保存した曲に入れる）のためにライブラリの読み書きも要る。履歴やプレイリストには触らない。
          * ここを増やすと既存の認可では足りなくなるので、連携をやり直す必要がある。
          */
         const val SCOPES =
-            "user-read-currently-playing user-read-playback-state user-modify-playback-state"
+            "user-read-currently-playing user-read-playback-state user-modify-playback-state user-library-read user-library-modify"
 
         /** 曲は数分で変わるので、壁の表示が遅れて見えない程度の間隔にする。 */
         const val INTERVAL_MS = 5_000L
@@ -357,7 +433,11 @@ class SpotifyRepository(
     )
 
     @Serializable
+    private data class QueueDto(val queue: List<TrackDto> = emptyList())
+
+    @Serializable
     private data class TrackDto(
+        val id: String? = null,
         val name: String? = null,
         @SerialName("duration_ms") val durationMs: Long? = null,
         val artists: List<ArtistDto> = emptyList(),

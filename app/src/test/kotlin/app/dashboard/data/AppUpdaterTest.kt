@@ -54,4 +54,33 @@ class AppUpdaterTest {
     fun `APK が無ければ null`() {
         assertNull(AppUpdater.parseRelease(release(name = "dashboard.zip")))
     }
+
+    private fun releaseWithSig(sigName: String = "dashboard.apk.sig", sigUrl: String = "https://github.com/infinc/dashboard-for-android/releases/download/dashboard_v1.2.6/dashboard.apk.sig") =
+        """
+        {"tag_name":"dashboard_v1.2.6","body":"","assets":[
+          {"name":"dashboard.apk","size":100,"browser_download_url":"https://github.com/x/dashboard.apk"},
+          {"name":"$sigName","size":88,"browser_download_url":"$sigUrl"}
+        ]}
+        """.trimIndent()
+
+    @Test
+    fun `署名ファイルの URL を取り出す`() {
+        assertEquals(
+            "https://github.com/infinc/dashboard-for-android/releases/download/dashboard_v1.2.6/dashboard.apk.sig",
+            AppUpdater.parseRelease(releaseWithSig())!!.sigUrl,
+        )
+        // 署名が無ければ null（ダウンロードのあとで止める）
+        assertNull(AppUpdater.parseRelease(release())!!.sigUrl)
+        // 署名の配布元も GitHub だけ
+        assertNull(AppUpdater.parseRelease(releaseWithSig(sigUrl = "https://example.com/dashboard.apk.sig"))!!.sigUrl)
+        assertNull(AppUpdater.parseRelease(releaseWithSig(sigName = "other.sig"))!!.sigUrl)
+    }
+
+    @Test
+    fun `署名が無い・合わないときは理由を返す`() {
+        val apk = java.io.File.createTempFile("dash", ".apk").apply { writeBytes(byteArrayOf(1, 2, 3)); deleteOnExit() }
+        assertTrue(AppUpdater.signatureError(apk, null)!!.isNotBlank())
+        assertTrue(AppUpdater.signatureError(apk, "  ")!!.isNotBlank())
+        assertTrue(AppUpdater.signatureError(apk, "bm90IGEgc2lnbmF0dXJl")!!.isNotBlank())
+    }
 }

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard — リモコン</title>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); padding: 16px; max-width: 520px; margin-left: auto; margin-right: auto; }
+  h1 { font-size: 18px; margin: 4px 0 16px; }
+  h2 { font-size: 13px; color: var(--text-2); margin: 22px 0 8px; font-weight: 600; letter-spacing: 0.04em; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); grid-gap: 10px; gap: 10px; }
+  button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 16px 10px; font-size: 16px; font-weight: 600; min-height: 56px; }
+  button:active { background: var(--accent-dim); }
+  button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  button.danger { border-color: var(--red); color: var(--red); }
+  .wide { grid-column: 1 / -1; }
+  .timer { text-align: center; font-size: 44px; font-weight: 700; margin: 6px 0 12px; font-variant-numeric: tabular-nums; }
+  .timer.ringing { color: var(--red); }
+  .msg { min-height: 20px; margin-top: 14px; font-size: 13px; color: var(--text-2); }
+  .msg.err { color: var(--red); }
+</style>
+</head>
+<body>
+<h1>リモコン</h1>
+
+<h2>プリセット</h2>
+<div class="grid" id="presets"></div>
+
+<h2>タイマー</h2>
+<div class="timer" id="timerView">—</div>
+<div class="grid">
+  <button data-min="1" type="button">1 分</button>
+  <button data-min="3" type="button">3 分</button>
+  <button data-min="5" type="button">5 分</button>
+  <button data-min="10" type="button">10 分</button>
+  <button data-min="15" type="button">15 分</button>
+  <button data-min="30" type="button">30 分</button>
+  <button id="timerStop" class="wide danger" type="button">止める</button>
+</div>
+
+<h2>プライバシーモード</h2>
+<div class="grid">
+  <button id="privacy" class="wide" type="button">—</button>
+</div>
+
+<div class="msg" id="msg"></div>
+
+<script src="/static/js/i18n-en.js"></script>
+<script src="/static/js/i18n.js"></script>
+<script src="/static/js/remote.js"></script>
+</body>
+</html>

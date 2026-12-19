@@ -84,6 +84,7 @@ class ConfigStore(context: Context) {
             incoming.copy(
                 configVersion = current.configVersion,
                 display = sanitizeDisplay(incoming.display),
+                disaster = sanitizeDisaster(incoming.disaster),
                 refresh = sanitizeRefresh(incoming.refresh),
                 feed = sanitizeFeed(incoming.feed),
                 notifications = sanitizeNotifications(incoming.notifications),
@@ -91,7 +92,13 @@ class ConfigStore(context: Context) {
                 countdown = sanitizeCountdown(incoming.countdown),
                 crypto = sanitizeCrypto(incoming.crypto),
                 browser = sanitizeBrowser(incoming.browser),
+                home = incoming.home.copy(
+                    intervalMin = HOME_INTERVALS.minBy { kotlin.math.abs(it - incoming.home.intervalMin) },
+                    hidden = incoming.home.hidden.map { it.take(80) }.distinct().take(60),
+                ),
                 widgets = WidgetSanitize.config(incoming.widgets),
+                hooks = HookSanitize.config(incoming.hooks),
+                camera = CameraSanitize.config(incoming.camera),
                 lan = current.lan,
                 settingsLock = current.settingsLock,
                 wallpaper = current.wallpaper,
@@ -112,13 +119,15 @@ class ConfigStore(context: Context) {
         units = patch.units ?: c.units,
         display = patch.display?.let(::sanitizeDisplay) ?: c.display,
         refresh = patch.refresh?.let(::sanitizeRefresh) ?: c.refresh,
-        disaster = patch.disaster ?: c.disaster,
+        disaster = patch.disaster?.let(::sanitizeDisaster) ?: c.disaster,
         feed = patch.feed?.let(::sanitizeFeed) ?: c.feed,
         notifications = patch.notifications?.let(::sanitizeNotifications) ?: c.notifications,
         stocks = patch.stocks?.let(::sanitizeStocks) ?: c.stocks,
         countdown = patch.countdown?.let(::sanitizeCountdown) ?: c.countdown,
         crypto = patch.crypto?.let(::sanitizeCrypto) ?: c.crypto,
     )
+
+    private fun sanitizeDisaster(d: DisasterConfig) = d.copy(quakeAlertLevel = d.quakeAlertLevel.coerceIn(3, 5))
 
     /** 通貨は CoinGecko の ID（英小文字・数字・ハイフン）。形の合わない値は既定に戻す。 */
     private fun sanitizeCrypto(cr: CryptoConfig) = CryptoConfig(
@@ -170,6 +179,7 @@ class ConfigStore(context: Context) {
             .distinct()
             .take(5),
         maxItems = f.maxItems.coerceIn(1, 40),
+        autoPageSec = FEED_PAGE_SECONDS.minBy { kotlin.math.abs(it - f.autoPageSec) },
     )
 
     private fun sanitizeDisplay(d: DisplayConfig) = d.copy(
@@ -179,6 +189,18 @@ class ConfigStore(context: Context) {
         idleDimBrightness = d.idleDimBrightness.coerceIn(0.05, 1.0),
         accent = if (Accents.isKnown(d.accent)) d.accent.uppercase() else Accents.DEFAULT,
         theme = if (d.theme in ALLOWED_THEMES) d.theme else "dark",
+        weatherFx = if (d.weatherFx in ALLOWED_WEATHER_FX) d.weatherFx else "off",
+        weatherFxLevel = d.weatherFxLevel.coerceIn(1, 3),
+        hamsterFps = nearestAnimFps(d.hamsterFps),
+        globeFps = nearestAnimFps(d.globeFps),
+        // 並びは [CardLayout.Card] の順にそろえる（Web の設定画面が同じ順で送るので、未保存の判定がずれない）
+        privacyCards = CardLayout.Card.entries.map { it.name }.filter { it in d.privacyCards },
+        privacyMasked = CardLayout.Card.entries.map { it.name }.filter { it in d.privacyMasked && it !in d.privacyCards },
+        privacyAuto = PrivacyAuto(
+            scheduleFrom = d.privacyAuto.scheduleFrom.trim().takeIf { PrivacyState.parseTime(it) != null }.orEmpty(),
+            scheduleTo = d.privacyAuto.scheduleTo.trim().takeIf { PrivacyState.parseTime(it) != null }.orEmpty(),
+            autoOffMinutes = d.privacyAuto.autoOffMinutes.takeIf { it in PRIVACY_AUTO_OFF_MINUTES } ?: 0,
+        ),
         language = if (d.language in Lang.ALL) d.language else Lang.JA,
         cardOpacity = d.cardOpacity.coerceIn(0.2, 1.0),
         cardColor = if (CardColors.isKnown(d.cardColor)) d.cardColor.uppercase() else "",
@@ -195,6 +217,9 @@ class ConfigStore(context: Context) {
         // 知らないカード・重複・範囲外の幅を落とし、非表示のカードは抜く（空いた分・空いた行はそのまま空ける。末尾の空の行は toSlots が落とす）
         cardLayout = CardLayout.toSlots(
             CardLayout.slots(d).flatMap { row -> CardLayout.wrapRow(row.filter { it.card.isShown(d) }) }.take(MAX_LAYOUT_ROWS),
+        ),
+        cardLayoutPortrait = CardLayout.toSlots(
+            CardLayout.slots(d, portrait = true).flatMap { row -> CardLayout.wrapRow(row.filter { it.card.isShown(d) }, portrait = true) }.take(MAX_LAYOUT_ROWS),
         ),
     )
 
@@ -282,6 +307,7 @@ class ConfigStore(context: Context) {
         private val ALLOWED_ALIGNS = setOf("left", "center", "right")
         private val ALLOWED_HOURLY_MODES = setOf("both", "temp", "precip")
         private val ALLOWED_THEMES = setOf("dark", "light")
+        private val ALLOWED_WEATHER_FX = setOf("off", "auto", "rain", "snow", "storm", "fog", "stars")
         private val ALLOWED_STOCK_RANGES = setOf("1d", "5d", "1mo", "6mo", "1y")
         val ALLOWED_COUNTDOWNS = listOf("newyear", "christmas", "holiday", "dayoff", "fullmoon", "newmoon")
         private const val MAX_STOCKS = 6
