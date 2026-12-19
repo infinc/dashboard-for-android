@@ -75,6 +75,8 @@ import app.dashboard.data.WidgetsPatch
 import app.dashboard.data.SpotifyPatch
 import app.dashboard.data.ShipPatch
 import app.dashboard.data.GithubPatch
+import app.dashboard.data.HOME_INTERVALS
+import app.dashboard.data.HomePatch
 import app.dashboard.data.GITHUB_DAYS
 import app.dashboard.i18n.L
 import app.dashboard.i18n.Lang
@@ -116,6 +118,8 @@ private data class Draft(
     val feedEnabled: Boolean,
     val feedUrls: String,
     val feedMax: String,
+    val feedShowSummary: Boolean,
+    val feedAutoPageSec: Int,
     val memoEnabled: Boolean,
     val memoEndpoint: String,
     val memoIntervalSec: String,
@@ -141,6 +145,7 @@ private data class Draft(
     val photosUrl: String,
     val photosInterval: Int,
     val photosShuffle: Boolean,
+    val photosStyle: String,
     /** 一覧から選んだ通貨の ID。一覧に無い通貨を自分で入れるときは [CRYPTO_CUSTOM]。 */
     val cryptoCoin: String,
     val cryptoCustomId: String,
@@ -158,6 +163,11 @@ private data class Draft(
     val githubShowIssues: Boolean,
     val githubShowRepos: Boolean,
     val githubShowProfile: Boolean,
+    val homeRemoToken: String,
+    val homeSbToken: String,
+    val homeSbSecret: String,
+    val homeInterval: Int,
+    val homeHidden: List<String>,
     val widgets: List<WidgetDraft>,
 ) {
     fun toRequest() = SaveAllRequest(
@@ -166,7 +176,7 @@ private data class Draft(
             units = units,
             display = display.copy(idleDimAfterSeconds = idleDimSec.toIntOrNull() ?: display.idleDimAfterSeconds),
             disaster = disaster,
-            feed = FeedConfig(feedEnabled, feedUrls.lines().map { it.trim() }.filter { it.isNotEmpty() }, feedMax.toIntOrNull() ?: 6),
+            feed = FeedConfig(feedEnabled, feedUrls.lines().map { it.trim() }.filter { it.isNotEmpty() }, feedMax.toIntOrNull() ?: 6, feedShowSummary, feedAutoPageSec),
             notifications = notifications,
             stocks = StocksConfig(parseStocks(stocksText), stocksRange),
             countdown = CountdownConfig(countdownBuiltins, Countdown.parseLines(countdownText)),
@@ -198,6 +208,7 @@ private data class Draft(
             albumUrl = photosUrl.takeIf { it.isNotEmpty() },
             intervalSec = photosInterval,
             shuffle = photosShuffle,
+            screensaverStyle = photosStyle,
         ),
         ships = ShipPatch(apiKey = shipKey.takeIf { it.isNotEmpty() }),
         github = GithubPatch(
@@ -210,6 +221,13 @@ private data class Draft(
             showIssues = githubShowIssues,
             showRepos = githubShowRepos,
             showProfile = githubShowProfile,
+        ),
+        home = HomePatch(
+            remoToken = homeRemoToken.takeIf { it.isNotEmpty() },
+            switchbotToken = homeSbToken.takeIf { it.isNotEmpty() },
+            switchbotSecret = homeSbSecret.takeIf { it.isNotEmpty() },
+            intervalMin = homeInterval,
+            hidden = homeHidden,
         ),
         widgets = WidgetsPatch(widgets.map { it.toDef() }),
     )
@@ -225,6 +243,8 @@ private data class Draft(
             feedEnabled = c.feed.enabled,
             feedUrls = c.feed.urls.joinToString("\n"),
             feedMax = c.feed.maxItems.toString(),
+            feedShowSummary = c.feed.showSummary,
+            feedAutoPageSec = c.feed.autoPageSec,
             memoEnabled = c.memo.enabled,
             memoEndpoint = c.memo.endpoint,
             memoIntervalSec = (c.memo.pollIntervalMs / 1000).toString(),
@@ -250,6 +270,7 @@ private data class Draft(
             photosUrl = "",
             photosInterval = c.photos.intervalSec,
             photosShuffle = c.photos.shuffle,
+            photosStyle = c.photos.screensaverStyle,
             cryptoCoin = if (CRYPTO_COINS.any { it.first == c.crypto.coin }) c.crypto.coin else CRYPTO_CUSTOM,
             cryptoCustomId = if (CRYPTO_COINS.any { it.first == c.crypto.coin }) "" else c.crypto.coin,
             cryptoCurrency = c.crypto.currency,
@@ -266,6 +287,11 @@ private data class Draft(
             githubShowIssues = c.github.showIssues,
             githubShowRepos = c.github.showRepos,
             githubShowProfile = c.github.showProfile,
+            homeRemoToken = "",
+            homeSbToken = "",
+            homeSbSecret = "",
+            homeInterval = c.home.intervalMin,
+            homeHidden = c.home.hidden,
             widgets = c.widgets.items.map(WidgetDraft::of),
         )
 
@@ -294,6 +320,7 @@ private enum class Pane(
     Screen("画面の明るさ", "Brightness", "全体", "General"),
     Place("場所", "Location", "全体", "General"),
     Notify("通知", "Notifications", "全体", "General"),
+    Privacy("プライバシーモード", "Privacy mode", "全体", "General"),
     Clock("時刻", "Clock", "カード", "Cards", { it.showClock }),
     Weather("天気", "Weather", "カード", "Cards", { it.showWeather }),
     Disaster("防災", "Alerts", "カード", "Cards", { it.showDisaster }),
@@ -319,9 +346,13 @@ private enum class Pane(
     Crypto("暗号通貨", "Crypto", "カード", "Cards", { it.showCrypto }),
     Flights("飛行機", "Flights", "カード", "Cards", { it.showFlights }),
     Ships("船舶", "Ships", "カード", "Cards", { it.showShips }),
+    Camera("カメラ", "Camera", "カード", "Cards", { it.showCamera }),
     Github("GitHub", "GitHub", "カード", "Cards", { it.showGithub }),
+    Home("スマートホーム", "Smart home", "カード", "Cards", { it.showHome }),
     Todo("Todo", "To-do", "カード", "Cards", { it.showTodo }),
     Health("空気・体調", "Air & health", "カード", "Cards", { it.showHealth }),
+    Lore("六曜・旧暦", "Rokuyō & lunar", "カード", "Cards", { it.showLore }),
+    Quote("今日の一句・名言", "Quote of the day", "カード", "Cards", { it.showQuote }),
     Widgets("自作カード", "Custom cards", "カード", "Cards", { it.showWidget1 || it.showWidget2 || it.showWidget3 || it.showWidget4 }),
     Hamster("ハムスター", "Hamster", "カード", "Cards", { it.showHamster }),
     Device("ホームアプリ", "Home app", "端末", "Device"),
@@ -560,6 +591,24 @@ private fun PaneContent(
             )
         }
 
+        Pane.Camera -> {
+            PaneTitle(
+                L("カメラ", "Camera"),
+                L(
+                    "ネットワークカメラの静止画（スナップショット）を一定の間隔で取って出すカードです（最大 4 台）。映像は端末の外へ出さず、保存もしません。プライバシーモードでは既定で伏せます。",
+                    "Shows still snapshots from network cameras at a fixed interval (up to 4). Video never leaves the device and isn't saved. Hidden by default in privacy mode.",
+                ),
+            )
+            CardSwitch(disp.showCamera) { copy(showCamera = it) }
+            CameraSection(graph, config)
+            Notice(
+                L(
+                    "暗号化されていない http:// は、LAN の機器だけに接続します（LAN の外は https:// が必要です）。静止画（JPEG / PNG）を返す URL に対応しています。動画のストリーム（MJPEG・RTSP）には対応していません。URL に user:pass@ を書いても、保存するときにユーザー名とパスワードに分けます。",
+                    "Plain http:// only connects to devices on the LAN (outside it you need https://). Works with URLs that return a still image (JPEG / PNG); video streams (MJPEG, RTSP) aren't supported. A user:pass@ in the URL is split into user name and password when saved.",
+                ),
+            )
+        }
+
         Pane.Ships -> {
             PaneTitle(
                 L("船舶", "Ships"),
@@ -643,6 +692,79 @@ private fun PaneContent(
             )
         }
 
+        Pane.Home -> {
+            PaneTitle(
+                L("スマートホーム", "Smart home"),
+                L(
+                    "Nature Remo と SwitchBot の温度・湿度・照度・人感・電力を出すカードです。読むだけで、家電の操作はしません。カードを表示している間だけ、下の間隔で取得します。",
+                    "Shows temperature, humidity, light, motion and power from Nature Remo and SwitchBot. Read-only; it never controls appliances. Fetched at the interval below, only while the card is shown.",
+                ),
+            )
+            CardSwitch(disp.showHome) { copy(showHome = it) }
+            Field(
+                L("Nature Remo のアクセストークン", "Nature Remo access token"),
+                L(
+                    "home.nature.global にログインして「Generate access token」で作ります（Remo 本体の温湿度・照度・人感と、スマートメーターの電力を読みます）。保存済みの値は表示しません。",
+                    "Create it at home.nature.global with \"Generate access token\" (reads the Remo's temperature, humidity, light, motion and smart-meter power). The saved value is never shown.",
+                ),
+            ) {
+                Input(
+                    d.homeRemoToken, { set(d.copy(homeRemoToken = it)) },
+                    placeholder = if (config.home.remoToken.isNullOrBlank()) L("未設定", "Not set") else L("設定済み（変更する場合のみ入力）", "Set (enter only to change)"),
+                    password = true,
+                )
+            }
+            Field(
+                L("SwitchBot のトークンとシークレット", "SwitchBot token and secret"),
+                L(
+                    "SwitchBot アプリ → プロフィール → 設定 → アプリバージョンを 10 回タップ →「開発者向けオプション」で、トークンとシークレットキーを取り出します（両方が必要です）。",
+                    "In the SwitchBot app: Profile → Preferences → tap the app version 10 times → Developer options, then copy the token and the secret key (both are required).",
+                ),
+            ) {
+                Input(
+                    d.homeSbToken, { set(d.copy(homeSbToken = it)) },
+                    placeholder = if (config.home.switchbotToken.isNullOrBlank()) L("トークン: 未設定", "Token: not set") else L("トークン: 設定済み", "Token: set"),
+                    password = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Input(
+                    d.homeSbSecret, { set(d.copy(homeSbSecret = it)) },
+                    placeholder = if (config.home.switchbotSecret.isNullOrBlank()) L("シークレット: 未設定", "Secret: not set") else L("シークレット: 設定済み", "Secret: set"),
+                    password = true,
+                )
+            }
+            Field(
+                L("取得の間隔", "Fetch interval"),
+                L("Nature Remo は 5 分に 30 回、SwitchBot は 1 日 10000 回までです。機器が多いときは長めにしてください。", "Nature Remo allows 30 calls per 5 minutes and SwitchBot 10,000 per day. Use a longer interval with many devices."),
+            ) {
+                Select(HOME_INTERVALS.map { it to L("$it 分", "$it min") }, d.homeInterval, { set(d.copy(homeInterval = it)) })
+            }
+            val devices = graph.home.state.devices
+            Field(
+                L("カードに出す機器", "Devices to show"),
+                if (devices.isEmpty()) L("まだ機器を読み込めていません。トークンを保存してカードを表示すると、ここに並びます。", "No devices yet. Save a token and show the card to list them here.") else null,
+            ) {
+                devices.forEach { dev ->
+                    SwitchRow(
+                        dev.name + " (" + dev.kind + ")",
+                        dev.key !in d.homeHidden,
+                        { on -> set(d.copy(homeHidden = if (on) d.homeHidden - dev.key else (d.homeHidden + dev.key).distinct())) },
+                    )
+                }
+            }
+            val st = graph.home.state
+            StatusText(
+                when {
+                    config.home.remoToken.isNullOrBlank() && config.home.switchbotToken.isNullOrBlank() -> L("トークンを入れて「全て保存」してください", "Enter a token and press Save all")
+                    !config.display.showHome -> L("カードを表示しているときだけ取得します", "Fetched only while the card is shown")
+                    st.lastError != null && st.fetchedAt == 0L -> L("エラー: ", "Error: ") + st.lastError
+                    st.fetchedAt > 0 -> L("取得できています（${st.devices.size} 台）", "Fetching OK (${st.devices.size} devices)") + (st.lastError?.let { L("（$it）", " ($it)") } ?: "")
+                    else -> L("まだ取得していません —「全て保存」のあと少し待ってください", "Not fetched yet — wait a moment after Save all")
+                },
+                if (st.lastError != null) Wd.Amber else Wd.Text2,
+            )
+        }
+
         Pane.Palette -> {
             PaneTitle(L("配色", "Colors"), L("ダッシュボード全体の色を決めます。グラフの線や強調の色がこの色になります。", "Sets the color of the whole dashboard. Graph lines and highlights use this color."))
             Field(L("アクセント色", "Accent color")) {
@@ -670,6 +792,9 @@ private fun PaneContent(
             PercentSlider(L("暗くしたときの明るさ", "Dimmed brightness"), (disp.idleDimBrightness * 100).roundToInt(), 5, 100, 5, { display { copy(idleDimBrightness = it / 100.0) } })
             Field(hint = L("同じ位置に同じ絵を長時間映し続けると形が薄く残ることがあるため、5 分ごとに画面全体を最大 2 ピクセルだけ動かします。", "Showing the same image in the same place for a long time can leave a faint ghost, so the whole screen shifts by up to 2 pixels every 5 minutes.")) {
                 SwitchRow(L("焼き付き防止のシフト", "Burn-in protection shift"), disp.burnInShiftEnabled, { display { copy(burnInShiftEnabled = it) } })
+            }
+            Field(hint = L("フッターにマイクのボタンを出します。押して 1 文話すと、タイマー・プリセットの切り替え・プライバシーモード・全画面を開く／閉じる・Spotify の操作を声で動かせます（例:「10 分のタイマー」「夜にして」「雨雲を全画面で見せて」「次の曲」）。端末の音声認識を使い、音声は保存せず、このアプリからは外へ送りません。初めて押したときにマイクの許可を求めます。", "Adds a microphone button to the footer. Press it and say one sentence to run a timer, switch presets, toggle privacy mode, open/close full screen, or control Spotify (e.g. “10 minute timer”, “switch to night”, “show the rain radar full screen”, “next song”). Uses the device's speech recognizer; audio isn't saved or sent anywhere by this app. Asks for microphone permission the first time.")) {
+                SwitchRow(L("声で操作する（フッターのマイクのボタン）", "Voice control (footer microphone button)"), disp.voiceEnabled, { display { copy(voiceEnabled = it) } })
             }
             Field(hint = L("Spotify・時刻・暗号通貨・雨雲レーダー・写真などを画面いっぱいに出している間も、画面をずらします。オフにすると、全画面の間は動かしません。焼き付き防止のシフトがオフのときは効きません。", "Keeps shifting the screen while Spotify, the clock, crypto, the rain radar, photos and other views are shown fullscreen. When off, fullscreen views stay still. Has no effect while the burn-in protection shift is off.")) {
                 SwitchRow(L("全画面表示でもシフトする", "Shift in fullscreen views"), disp.fullscreenShiftEnabled, { display { copy(fullscreenShiftEnabled = it) } }, enabled = disp.burnInShiftEnabled)
@@ -789,6 +914,28 @@ private fun PaneContent(
             Field(L("表示する地震の最大震度", "Minimum earthquake intensity"), L("この震度以上で直近の 1 件だけを表示します。", "Shows only the latest earthquake at or above this intensity.")) {
                 Select(listOf("1" to L("震度1以上", "Intensity 1+"), "3" to L("震度3以上", "Intensity 3+"), "4" to L("震度4以上", "Intensity 4+"), "5-" to L("震度5弱以上", "Intensity 5 Lower+")), d.disaster.minIntensity, { set(d.copy(disaster = d.disaster.copy(minIntensity = it))) })
             }
+            Field(
+                L("強い揺れの警報（強震モニタ）", "Strong-shaking alert (seismic monitor)"),
+                L(
+                    "強震モニタのリアルタイム震度の画像を 5 秒ごとに取り、地点のまわりがこの強さ以上の色になったら、全画面の警報と音で知らせます。気象庁の発表を待たない保険です。",
+                    "Fetches the seismic monitor's real-time intensity image every 5 seconds and, when the area around your location reaches this strength, shows a fullscreen alert with sound — a safety net that doesn't wait for JMA's report.",
+                ),
+            ) {
+                SwitchRow(L("警報を出す", "Show the alert"), d.disaster.quakeAlert, { set(d.copy(disaster = d.disaster.copy(quakeAlert = it))) })
+                if (d.disaster.quakeAlert) {
+                    Select(
+                        listOf(3 to L("震度3の目安以上", "About intensity 3+"), 4 to L("震度4の目安以上", "About intensity 4+"), 5 to L("震度5の目安以上", "About intensity 5+")).map { it.first.toString() to it.second },
+                        d.disaster.quakeAlertLevel.toString(), { set(d.copy(disaster = d.disaster.copy(quakeAlertLevel = it.toInt()))) },
+                    )
+                }
+            }
+            Notice(
+                L(
+                    "画像の色から読む目安で、公式の震度でも緊急地震速報でもありません（観測点の色を見るので、揺れてから数秒〜十数秒遅れます）。誤作動を避けるため 2 回続けて見えたときだけ出し、一度出したら 5 分は出しません。音は「通知」の防災の音です。画像の取得が増えるため、通信量は 1 日 100 MB ほどです。",
+                    "A rough estimate from the image colors — not an official intensity or Earthquake Early Warning (it lags the shaking by seconds). To avoid false alarms it needs two consecutive hits and then stays quiet for 5 minutes. The sound is the Alerts sound under Notifications. It adds roughly 100 MB of downloads a day.",
+                ),
+                Wd.Amber,
+            )
             Field(L("カードに出す情報", "What to show"), L("津波と警報・注意報は命に関わるため、常に表示します。強震モニタを外すと本文が横いっぱいに広がり、3 秒ごとの画像取得も止まります。", "Tsunamis, warnings and advisories are always shown because they concern safety. Hiding the seismic monitor widens the text and stops the image download every 3 seconds.")) {
                 SwitchRow(L("台風情報", "Typhoons"), disp.disasterShowTyphoon, { display { copy(disasterShowTyphoon = it) } })
                 SwitchRow(L("噴火情報", "Eruptions"), disp.disasterShowVolcano, { display { copy(disasterShowVolcano = it) } })
@@ -834,6 +981,12 @@ private fun PaneContent(
             PaneTitle("Wi-Fi", L("Wi-Fi のリンク速度・電波の強さ・通信量を出すカードです。", "Shows Wi-Fi link speed, signal strength and traffic."))
             CardSwitch(disp.showWifi) { copy(showWifi = it) }
             Field { SwitchRow(L("回る地球を出す", "Show the spinning globe"), disp.wifiShowGlobe, { display { copy(wifiShowGlobe = it) } }) }
+            Field(L("地球の動きのコマ数", "Globe frame rate"), L("多いほどなめらかですが、CPU を使います。画面を暗くしている間は、この 4 分の 1 になります。", "Higher is smoother but uses more CPU. While the screen is dimmed, it runs at a quarter of this.")) {
+                Select(
+                    listOf("30" to L("30 コマ/秒（なめらか・CPU 多め）", "30 fps (smooth, more CPU)"), "15" to L("15 コマ/秒", "15 fps"), "10" to L("10 コマ/秒", "10 fps"), "5" to L("5 コマ/秒（CPU 少なめ）", "5 fps (least CPU)")),
+                    disp.globeFps.toString(), { display { copy(globeFps = it.toInt()) } },
+                )
+            }
         }
 
         Pane.Stats -> {
@@ -850,6 +1003,13 @@ private fun PaneContent(
             }
             Field(L("表示する件数（1〜40）", "Number of items (1–40)")) {
                 Input(d.feedMax, { set(d.copy(feedMax = it.filter(Char::isDigit))) }, number = true)
+            }
+            Field(L("全画面のリーダー", "Full-screen reader"), L("ニュースカードの全画面ボタン（見出しを押してもよい）で、1 件ずつ大きく読めます。", "Read one article at a time on the full screen (the expand button, or tap a headline).")) {
+                SwitchRow(L("要約を出す", "Show the summary"), d.feedShowSummary, { set(d.copy(feedShowSummary = it)) })
+                Select(
+                    app.dashboard.data.FEED_PAGE_SECONDS.map { it to if (it == 0) L("自動めくりしない", "No auto-paging") else L("$it 秒ごとに次の記事", "Next article every $it s") },
+                    d.feedAutoPageSec, { set(d.copy(feedAutoPageSec = it)) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
             }
         }
 
@@ -945,6 +1105,34 @@ private fun PaneContent(
             )
         }
 
+        Pane.Lore -> {
+            PaneTitle(
+                L("六曜・旧暦", "Rokuyō & lunar"),
+                L(
+                    "今日の六曜（大安・仏滅など）、旧暦の月日、二十四節気（いまの節気と次の節気までの日数）を出すカードです。通信せず、端末の中で計算します。",
+                    "Shows today's rokuyō (taian, butsumetsu, …), the lunar-calendar date and the 24 solar terms (the current one and days until the next). Calculated on the device; no network.",
+                ),
+            )
+            CardSwitch(disp.showLore) { copy(showLore = it) }
+            Notice(
+                L(
+                    "旧暦は新月と太陽の位置から計算しています。節気・中気が日付の変わり目にあたる日だけ、天文台の暦と 1 日ずれることがあります。",
+                    "The lunar date is calculated from new moons and the sun's position. On the rare day a solar term falls right at midnight it can differ by a day from the observatory's calendar.",
+                ),
+            )
+        }
+
+        Pane.Quote -> {
+            PaneTitle(
+                L("今日の一句・名言", "Quote of the day"),
+                L(
+                    "俳句・ことわざ・古今の言葉を 1 日に 1 つ出すカードです（100 件を同梱。通信しません）。英語表示のときは英訳を出します。",
+                    "Shows one haiku, proverb or classic saying a day (100 bundled; no network). In English mode the English translation is shown.",
+                ),
+            )
+            CardSwitch(disp.showQuote) { copy(showQuote = it) }
+        }
+
         Pane.Calculator -> {
             PaneTitle(L("計算機", "Calculator"), L("四則演算の計算機です。掛け算・割り算を先に計算します（12 + 3 × 2 = 18）。", "A four-function calculator. Multiplication and division come first (12 + 3 × 2 = 18)."))
             CardSwitch(disp.showCalculator) { copy(showCalculator = it) }
@@ -993,10 +1181,75 @@ private fun PaneContent(
         Pane.Hamster -> {
             PaneTitle(L("ハムスター", "Hamster"), L("画面下で回し車を走るハムスターです。意匠は Uiverse.io の Nawsome 作「Loader」（MIT License）によります。", "A hamster running on a wheel at the bottom of the screen. Design based on \"Loader\" by Nawsome on Uiverse.io (MIT License)."))
             Field { SwitchRow(L("ハムスターを出す", "Show the hamster"), disp.showHamster, { display { copy(showHamster = it) } }) }
+            Field(L("ハムスターの動きのコマ数", "Hamster frame rate"), L("多いほどなめらかですが、CPU を使います。画面を暗くしている間は、この 4 分の 1 になります。", "Higher is smoother but uses more CPU. While the screen is dimmed, it runs at a quarter of this.")) {
+                Select(
+                    listOf("30" to L("30 コマ/秒（なめらか・CPU 多め）", "30 fps (smooth, more CPU)"), "15" to L("15 コマ/秒", "15 fps"), "10" to L("10 コマ/秒", "10 fps"), "5" to L("5 コマ/秒（CPU 少なめ）", "5 fps (least CPU)")),
+                    disp.hamsterFps.toString(), { display { copy(hamsterFps = it.toInt()) } },
+                )
+            }
         }
 
         Pane.Device -> DevicePane(graph)
         Pane.Network -> NetworkPane(graph, config)
+        Pane.Privacy -> {
+            PaneTitle(
+                L("プライバシーモード", "Privacy mode"),
+                L(
+                    "ダッシュボードの右下の目のボタン（スマホのリモコンからも）を押すと、ここで選んだカードの中身をすぐに伏せます。来客のときなどに使います。もう一度押すと戻ります。",
+                    "The eye button at the bottom right of the dashboard (or the phone remote) instantly hides the contents of the cards chosen here — handy when guests visit. Press it again to restore.",
+                ),
+            )
+            Field(L("カードごとの伏せ方", "How to hide each card"), L("「全部伏せる」は見出しだけ、「ぼかす」は中身がぼやけて読めなくなります（Android 12 未満では全部伏せる）。伏せる・ぼかすカードは全画面も開けず、LINE メモのバナーも本文を出しません。", "“Hide” shows only the title; “Blur” makes the contents unreadable (hidden on Android 11 and older). Hidden or blurred cards can't open full screen, and the LINE memo banner omits its text.")) {
+                CardLayout.Card.entries.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                        row.forEach { c ->
+                            val level = when {
+                                c.name in disp.privacyCards -> "hide"
+                                c.name in disp.privacyMasked -> "mask"
+                                else -> ""
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(c.label, fontSize = 13.tu, color = Wd.Text2)
+                                Select(
+                                    listOf("" to L("そのまま", "Show"), "mask" to L("ぼかす", "Blur"), "hide" to L("全部伏せる", "Hide")),
+                                    level,
+                                    { v ->
+                                        val names = CardLayout.Card.entries.map { it.name }
+                                        display {
+                                            copy(
+                                                privacyCards = names.filter { if (it == c.name) v == "hide" else it in privacyCards },
+                                                privacyMasked = names.filter { if (it == c.name) v == "mask" else it in privacyMasked },
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            Field(L("自動で入れる・戻す", "Automatic on / off"), L("時間帯の中は自動でオン、外れたら自動でオフ（夜をまたいでもよい）。手で切り替えたら、次の境目までその状態を優先します。例: 08:30〜18:00。空欄なら使いません。", "Turns on inside the window and off outside (may span midnight). A manual toggle wins until the next boundary. Example 08:30–18:00. Leave blank to disable.")) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Input(disp.privacyAuto.scheduleFrom, { display { copy(privacyAuto = privacyAuto.copy(scheduleFrom = it)) } }, Modifier.weight(1f), placeholder = "HH:mm")
+                    Text("〜", color = Wd.Text3)
+                    Input(disp.privacyAuto.scheduleTo, { display { copy(privacyAuto = privacyAuto.copy(scheduleTo = it)) } }, Modifier.weight(1f), placeholder = "HH:mm")
+                }
+            }
+            Field(L("手でオンにしたあと自動で戻す", "Auto-off after turning on by hand")) {
+                Select(
+                    app.dashboard.data.PRIVACY_AUTO_OFF_MINUTES.map { it to (if (it == 0) L("戻さない", "Never") else if (it < 60) L("${it} 分後", "after $it min") else L("${it / 60} 時間後", "after ${it / 60} h")) },
+                    disp.privacyAuto.autoOffMinutes,
+                    { display { copy(privacyAuto = privacyAuto.copy(autoOffMinutes = it)) } },
+                )
+            }
+            Notice(
+                L(
+                    "伏せるのは画面の表示だけです。LAN に公開している設定画面（PIN で守られています）には、データがそのまま出ます。",
+                    "Only what's drawn on the tablet is hidden. The LAN settings page (protected by a PIN) still shows the data.",
+                ),
+            )
+        }
         Pane.Presets -> PresetsPane(graph, config, dirty)
         Pane.Lock -> LockPane(graph, config)
         Pane.NotifyApi -> NotifyApiPane(graph, config)
@@ -1093,6 +1346,27 @@ private fun ThemePane(graph: AppGraph, config: Config, d: Draft, set: (Draft) ->
         unit = " dp",
     )
     RadiusPreview(disp.cardRadius)
+    Field(
+        L("天気に合わせた背景の動き", "Weather-driven background"),
+        L(
+            "雨粒・雪・雷・霧・星空を、カードの下の背景にゆっくり動かします（背景が透けて見えるよう、カードの不透明度を下げると目立ちます）。描き直しが増えるので、古い端末では「切る」のままがおすすめです。「天気に合わせる」以外は試し用に固定します。",
+            "Gently animates raindrops, snow, lightning, fog or stars behind the cards (lower the card opacity to make it stand out). It adds redraws, so leave it off on old tablets. Choices other than \"Follow the weather\" are fixed, for trying out.",
+        ),
+    ) {
+        Select(
+            listOf(
+                "off" to L("切る", "Off"), "auto" to L("天気に合わせる", "Follow the weather"), "rain" to L("雨（試し）", "Rain (try)"),
+                "snow" to L("雪（試し）", "Snow (try)"), "storm" to L("雷雨（試し）", "Storm (try)"), "fog" to L("霧（試し）", "Fog (try)"), "stars" to L("星空（試し）", "Stars (try)"),
+            ),
+            disp.weatherFx, { set(d.copy(display = disp.copy(weatherFx = it))) },
+        )
+    }
+    if (disp.weatherFx != "off") {
+        PercentSlider(
+            L("動きの量", "Amount"), disp.weatherFxLevel, 1, 3, 1, { set(d.copy(display = disp.copy(weatherFxLevel = it))) },
+            L("1 が少なめ、3 が多め（粒の数）。", "1 is sparse, 3 is dense (number of particles)."),
+        )
+    }
 }
 
 /** カードの角の丸みの見本。ダッシュボードのカードと同じ枠（[app.dashboard.ui.common.WdCard]）を、選んだ丸みで 3 枚並べる。 */
@@ -1146,6 +1420,17 @@ private fun PhotosPane(graph: AppGraph, config: Config, d: Draft, set: (Draft) -
         Select(app.dashboard.data.PhotoRepository.INTERVALS.map { it to photoIntervalLabel(it) }, d.photosInterval, { set(d.copy(photosInterval = it)) })
     }
     Field { SwitchRow(L("順番を混ぜる（オフなら新しい写真から順に）", "Shuffle (when off, newest first)"), d.photosShuffle, { set(d.copy(photosShuffle = it)) }) }
+    Field(L("全画面の見せ方", "Full-screen style"), L("写真カードを長押しすると全画面（スクリーンセーバー）になります。", "Long-press the photo card to open it full screen (screensaver).")) {
+        Select(
+            listOf(
+                "plain" to L("写真だけ", "Photo only"),
+                "kenburns" to L("ゆっくり拡大（ケン・バーンズ）", "Slow zoom (Ken Burns)"),
+                "clock" to L("時計と天気を重ねる", "Clock and weather overlay"),
+                "collage" to L("コラージュ（4 枚）", "Collage (4 photos)"),
+            ),
+            d.photosStyle, { set(d.copy(photosStyle = it)) },
+        )
+    }
     StatusText(
         when {
             !c.enabled -> L("取得は無効です", "Fetching is off")
@@ -1359,6 +1644,7 @@ private fun SpotifyPane(graph: AppGraph, config: Config, d: Draft, set: (Draft) 
     Spacer(Modifier.height(18.dp))
     Notice(
         L("操作は Spotify で鳴らしている端末に送るもので、このタブレットからは音は出ません（曲送りには Spotify Premium が必要です）。\n", "Controls are sent to the device playing Spotify; no sound comes from this tablet (skipping requires Spotify Premium).\n") +
+            L("「次の曲」と「いいね」（保存した曲に入れる）は、連携をやり直すと使えます（権限を足したため。「連携を解除」→ もう一度連携）。\n", "\"Next track\" and \"Like\" (adds to saved tracks) work after you reconnect (permissions were added: Disconnect, then connect again).\n") +
             L("使うには Spotify Developer Dashboard で「Create app」→ Redirect URI に ${DashboardServer.SPOTIFY_REDIRECT_URI} を追加 → API は「Web API」を選び、", "To use it, in the Spotify Developer Dashboard choose \"Create app\" → add ${DashboardServer.SPOTIFY_REDIRECT_URI} as a Redirect URI → select \"Web API\", ") +
             L("できた Client ID を上に入力してください（Client Secret は使いません）。", "then enter the resulting Client ID above (the Client Secret isn't used)."),
     )
@@ -1638,6 +1924,129 @@ private fun NotifyApiPane(graph: AppGraph, config: Config) {
         }
     }
     StatusText(status, statusColor)
+    HooksSection(graph, config)
+}
+
+/**
+ * Webhook（名前つきの受け口）。口ごとにトークンがあり、通知・自作カードの値・プリセット・プライバシーモードを動かす。
+ * 変えるたびにその場で保存する（「全て保存」は通さない。外からの通知と同じ）。Web の `hooks.js` と同じ中身。
+ */
+@Composable
+private fun HooksSection(graph: AppGraph, config: Config) {
+    var info by remember(config.hooks, config.lan.enabled) { mutableStateOf(graph.settings.hooksInfo()) }
+    var status by remember { mutableStateOf("") }
+    var statusColor by remember { mutableStateOf(Wd.Text2) }
+    var newName by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val presets = remember(config.presets) { graph.presets.list(config).items }
+
+    fun items() = info.items.map { app.dashboard.data.HookPatchItem(it.name, it.action, it.target, it.template, it.title) }
+    fun save(patch: app.dashboard.data.HooksPatch, ok: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { graph.settings.updateHooks(patch) } }
+                .onSuccess { info = it; status = ok; statusColor = Wd.Green }
+                .onFailure { status = L("エラー: ${it.message}", "Error: ${it.message}"); statusColor = Wd.Red }
+        }
+    }
+
+    Spacer(Modifier.height(26.dp))
+    PaneTitle(
+        L("Webhook（名前つきの受け口）", "Webhooks (named endpoints)"),
+        L(
+            "口ごとにトークンがあり、通知・自作カードの値・プリセットの切り替え・プライバシーモードを動かせます。Home Assistant の rest_command・iPhone のショートカット・cron などから、IFTTT 形式の JSON（value1・value2・value3）もそのまま送れます。受けるだけで、こちらから外へは送りません。",
+            "Each hook has its own token and can show a notice, send a value to a custom card, switch presets or toggle privacy mode. Works with Home Assistant rest_command, iPhone Shortcuts, cron and IFTTT-style JSON (value1, value2, value3). Receive-only; nothing is sent out.",
+        ),
+    )
+    Field {
+        SwitchRow(
+            L("操作もできる口（プリセット・プライバシーモード）を許す", "Allow control hooks (presets, privacy mode)"), info.allowControl,
+            { save(app.dashboard.data.HooksPatch(allowControl = it), L("保存しました", "Saved")) },
+        )
+        Hint(L("入れると、トークンを知っている人が画面の見え方を変えられます。既定はオフ。", "When on, anyone with a token can change what the screen shows. Off by default."))
+    }
+    info.items.forEachIndexed { index, h ->
+        var template by remember(h.name, h.template) { mutableStateOf(h.template) }
+        var title by remember(h.name, h.title) { mutableStateOf(h.title) }
+        fun update(next: app.dashboard.data.HookPatchItem, regenerate: Boolean = false) {
+            val list = items().toMutableList()
+            list[index] = next.copy(regenerate = regenerate)
+            save(app.dashboard.data.HooksPatch(items = list), L("保存しました", "Saved"))
+        }
+        val cur = items()[index]
+        Field(h.name, null) {
+            Select(
+                listOf(
+                    "notify" to L("通知を出す", "Show a notice"),
+                    "widget" to L("自作カードに値を送る", "Send a value to a custom card"),
+                    "preset" to L("プリセットを切り替える（操作）", "Switch preset (control)"),
+                    "privacy" to L("プライバシーモードを切り替える（操作）", "Toggle privacy mode (control)"),
+                ),
+                h.action, { update(cur.copy(action = it, target = "")) }, Modifier.fillMaxWidth(),
+            )
+            when (h.action) {
+                "widget" -> Select(
+                    app.dashboard.data.WIDGET_IDS.mapIndexed { i, id -> id to L("自作 ${i + 1}", "Custom ${i + 1}") },
+                    h.target, { update(cur.copy(target = it)) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                "preset" -> Select(
+                    listOf("" to L("本文の preset で決める", "Decided by the body's \"preset\"")) + presets.map { it.id to it.name },
+                    h.target, { update(cur.copy(target = it)) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                "privacy" -> Select(
+                    listOf("toggle" to L("切り替える", "Toggle"), "on" to L("入れる", "Turn on"), "off" to L("切る", "Turn off")),
+                    h.target, { update(cur.copy(target = it)) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+            if (h.action == "notify" || h.action == "widget") {
+                Spacer(Modifier.height(8.dp))
+                Input(template, { template = it.take(200) }, placeholder = if (h.action == "notify") L("通知の文（例: {value1}: {value2}）", "Notice text (e.g. {value1}: {value2})") else L("送る値（例: {value1}。空なら本文そのまま）", "Value to send (e.g. {value1}; empty = the body as is)"))
+            }
+            if (h.action == "notify") {
+                Spacer(Modifier.height(8.dp))
+                Input(title, { title = it.take(40) }, placeholder = L("見出し（空なら受けた title、なければ「お知らせ」）", "Title (empty = the received title, else \"Notice\")"))
+            }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    "curl -X POST ${info.lanUrl ?: "http://<${L("タブレットの IP", "tablet IP")}>:${app.dashboard.server.DashboardServer.PORT}/api/hook/"}${h.name} \\\n  -H 'Authorization: Bearer ${h.token.orEmpty()}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"value1\":\"${L("玄関", "Door")}\",\"value2\":\"${L("開きました", "opened")}\"}'",
+                    fontSize = 12.tu, color = Wd.Text2, style = app.dashboard.ui.common.Tabular,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (template != h.template || title != h.title) ActionButton(L("文を保存", "Save text"), { update(cur.copy(template = template, title = title)) }, primary = true)
+                ActionButton(L("トークンを作り直す", "Regenerate the token"), { update(cur, regenerate = true) })
+                ActionButton(L("削除", "Delete"), {
+                    save(app.dashboard.data.HooksPatch(items = items().filterIndexed { i, _ -> i != index }), L("削除しました", "Deleted"))
+                }, color = Wd.Red)
+            }
+        }
+    }
+    if (info.items.size < app.dashboard.data.MAX_HOOKS) {
+        Field(L("口を追加", "Add a hook"), L("名前は英小文字・数字・ハイフン（32 文字まで）。例: door", "a-z, 0-9 and hyphens, up to 32 characters. e.g. door")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Input(newName, { newName = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '-' }.take(32) }, Modifier.weight(1f), placeholder = L("口の名前", "Hook name"))
+                Spacer(Modifier.width(10.dp))
+                ActionButton(L("追加", "Add"), {
+                    val n = newName
+                    if (!app.dashboard.data.HookSanitize.isValidName(n)) { status = L("名前は英小文字・数字・ハイフンで始めてください", "Start the name with a-z or 0-9"); statusColor = Wd.Red }
+                    else if (info.items.any { it.name == n }) { status = L("同じ名前があります", "That name is taken"); statusColor = Wd.Red }
+                    else {
+                        save(app.dashboard.data.HooksPatch(items = items() + app.dashboard.data.HookPatchItem(n)), L("追加しました", "Added"))
+                        newName = ""
+                    }
+                })
+            }
+        }
+    }
+    if (!info.lanEnabled) Notice(L("他の端末から送るには「ネットワーク」で LAN 公開を有効にしてください。", "To send from other devices, enable LAN access under \"Network\"."))
+    Hint(
+        L(
+            "ヘッダーを付けられない相手のために、トークンは URL の ?token=… でも受けます（URL に残るので、できれば Authorization ヘッダーで）。本文は 8 KB まで。口ごとに 1 秒に 1 回まで。トークンを 10 回まちがえた端末は 10 分受け付けません。",
+            "For senders that can't set headers, the token is also accepted as ?token=… (it stays in the URL, so prefer the Authorization header). Body up to 8 KB. Once a second per hook. A device that sends a wrong token 10 times is refused for 10 minutes.",
+        ),
+    )
+    StatusText(status, statusColor)
 }
 
 /** この設定画面を開くときの PIN（既定はオフ）。 */
@@ -1893,6 +2302,23 @@ private fun NetworkPane(graph: AppGraph, config: Config) {
     }
 
     PaneTitle(L("ネットワーク（LAN 公開）", "Network (LAN access)"), L("既定ではこの端末の中と、USB でつないだ PC からしか設定画面を開けません。LAN の他の端末のブラウザからも開けるようにします。", "By default, settings can only be opened on this device and from a PC connected by USB. This lets browsers on other devices on your LAN open them too."))
+    if (lanOn && url != null) {
+        Notice(
+            L("スマホ向けのリモコン（プリセットの切り替え・タイマー・プライバシーモード）は ", "The phone remote (switch presets, timer, privacy mode) is at ") +
+                url.replace("/settings", "/remote") + L(" です。設定と同じ PIN でログインします。", ". Sign in with the same PIN as the settings."),
+        )
+    }
+    if (lanOn && url != null) {
+        // スマホでかざして開く（URL だけ。PIN は入れない）
+        var qrRemote by remember { mutableStateOf(false) }
+        Field(L("QR コード", "QR code"), L("スマホのカメラでかざして開きます。PIN は QR に入っていません。", "Scan with your phone's camera. The PIN isn't in the code.")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                app.dashboard.ui.common.QrImage(if (qrRemote) url.replace("/settings", "/remote") else url, 168.dp)
+                Spacer(Modifier.width(14.dp))
+                ActionButton(if (qrRemote) L("設定の URL にする", "Show settings URL") else L("リモコンの URL にする", "Show remote URL"), { qrRemote = !qrRemote })
+            }
+        }
+    }
     Notice(
         L("LAN 公開は家庭内の信頼できる LAN 限定の機能です。通信は平文 HTTP のため、PIN やセッションは同じネットワーク上で盗聴され得ます。", "LAN access is meant only for a trusted home network. Traffic is plain HTTP, so the PIN and sessions could be intercepted on the same network. ") +
             L("ゲスト Wi-Fi、社内共有 LAN、不特定多数が接続するネットワークでは有効にしないでください。", "Don't enable it on guest Wi-Fi, shared office networks or any network open to strangers."),
@@ -1938,4 +2364,63 @@ private fun NetworkPane(graph: AppGraph, config: Config) {
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(L("キャンセル", "Cancel")) } },
         )
     }
+}
+
+
+/** カメラの一覧（その場で保存。パスワードは書き込み専用）。Web の camera.js と同じ中身。 */
+@Composable
+private fun CameraSection(graph: AppGraph, config: Config) {
+    var info by remember(config.camera) { mutableStateOf(graph.settings.cameraInfo()) }
+    var status by remember { mutableStateOf("") }
+    var statusColor by remember { mutableStateOf(Wd.Text2) }
+    val scope = rememberCoroutineScope()
+
+    fun patchItems() = info.items.map { app.dashboard.data.CameraPatchItem(it.id, it.name, it.url, it.user, null, false, it.intervalSec, it.motionAlert) }
+    fun save(list: List<app.dashboard.data.CameraPatchItem>, ok: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { graph.settings.updateCamera(app.dashboard.data.CameraPatch(list)) } }
+                .onSuccess { info = it; status = ok; statusColor = Wd.Green }
+                .onFailure { status = L("エラー: ${it.message}", "Error: ${it.message}"); statusColor = Wd.Red }
+        }
+    }
+
+    info.items.forEachIndexed { index, c ->
+        var name by remember(c.id, c.name) { mutableStateOf(c.name) }
+        var url by remember(c.id, c.url) { mutableStateOf(c.url) }
+        var user by remember(c.id, c.user) { mutableStateOf(c.user) }
+        var pass by remember(c.id, c.passwordSet) { mutableStateOf("") }
+        Field(c.id.uppercase(), null) {
+            Input(name, { name = it.take(24) }, placeholder = L("名前（例: 玄関）", "Name (e.g. Door)"))
+            Spacer(Modifier.height(8.dp))
+            Input(url, { url = it.take(500) }, placeholder = L("スナップショットの URL（http://192.168.x.x/snapshot.jpg など）", "Snapshot URL (e.g. http://192.168.x.x/snapshot.jpg)"))
+            Spacer(Modifier.height(8.dp))
+            Input(user, { user = it.take(80) }, placeholder = L("ユーザー名（Basic 認証。なければ空）", "User name (Basic auth; empty if none)"))
+            Spacer(Modifier.height(8.dp))
+            Input(pass, { pass = it.take(200) }, password = true, placeholder = if (c.passwordSet) L("パスワード（設定済み。変える場合のみ入力）", "Password (set; enter only to change)") else L("パスワード（なければ空）", "Password (empty if none)"))
+            Spacer(Modifier.height(8.dp))
+            Select(
+                app.dashboard.data.CAMERA_INTERVALS.map { it to L("$it 秒ごと", "every $it s") },
+                c.intervalSec,
+                { v -> save(patchItems().toMutableList().also { it[index] = it[index].copy(intervalSec = v) }, L("保存しました", "Saved")) },
+            )
+            SwitchRow(
+                L("動きを見つけたら通知する（3 コマ続けて動いたとき。1 分に 1 回まで）", "Notify on motion (3 frames in a row; at most once a minute)"), c.motionAlert,
+                { v -> save(patchItems().toMutableList().also { it[index] = it[index].copy(motionAlert = v) }, L("保存しました", "Saved")) },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
+                ActionButton(L("この内容を保存", "Save"), {
+                    save(patchItems().toMutableList().also { it[index] = it[index].copy(name = name, url = url, user = user, password = pass.ifEmpty { null }) }, L("保存しました", "Saved"))
+                })
+                ActionButton(L("削除", "Delete"), {
+                    save(patchItems().toMutableList().also { it.removeAt(index) }, L("削除しました", "Deleted"))
+                })
+            }
+        }
+    }
+    if (info.items.size < app.dashboard.data.MAX_CAMERAS) {
+        ActionButton(L("カメラを追加", "Add a camera"), {
+            save(patchItems() + app.dashboard.data.CameraPatchItem(), L("追加しました。URL を入れてください", "Added. Enter its URL"))
+        })
+    }
+    if (status.isNotEmpty()) Text(status, color = statusColor, fontSize = 13.tu, modifier = Modifier.padding(top = 6.dp))
 }

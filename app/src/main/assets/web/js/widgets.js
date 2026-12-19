@@ -319,6 +319,7 @@
     ), [check("notify", L("知らせる", "Notify")), toneRow], { "data-style": "number gauge list monitor" }));
 
     box.appendChild(testBlock(w));
+    box.appendChild(shareBlock(w));
     box.appendChild(el("div", { className: "status", id: "wgStatus" }));
 
     applyVisibility();
@@ -419,6 +420,60 @@
       "保存していない下書きのまま 1 回だけ取りに行きます。下の木で値を押すと「値の場所」に入ります（一覧の見せ方なら配列を押します）。",
       "Fetches once with the unsaved draft. Tap a value in the tree below to set the value path (for the list style, tap an array)."
     ), [el("div", { className: "row" }, [button]), out], { "data-src": "http relay monitor" });
+  }
+
+  // ---------------------------------------------------------------- 共有（書き出し・取り込み）
+
+  /** このカードの「作り方」を文にして渡し合う。ヘッダー・トークン・監視する先は含まれない。 */
+  function shareBlock(w) {
+    var out = el("textarea", { rows: 6, spellcheck: false, readOnly: true, placeholder: L("ここに書き出されます", "The exported text appears here") });
+    out.style.cssText = "width:100%;font-family:monospace;font-size:12px";
+    out.hidden = true;
+    var note = el("div", { className: "status" });
+    var exp = el("button", { type: "button", className: "ghost", text: L("書き出す", "Export") });
+    exp.addEventListener("click", function () {
+      exp.disabled = true;
+      note.className = "status";
+      note.textContent = "";
+      api("/api/widgets/export", { method: "POST", body: JSON.stringify({ def: toDef(w) }) })
+        .then(function (r) {
+          out.hidden = false;
+          out.value = r.text;
+          out.focus();
+          out.select();
+          var copied = false;
+          try { copied = document.execCommand("copy"); } catch (e) { /* 選択したままにする */ }
+          note.className = "status ok";
+          note.textContent = (copied ? L("コピーしました。", "Copied. ") : L("選択しました（コピーしてください）。", "Selected (copy it). "))
+            + (r.urlTrimmed ? L("URL の ? 以降は含めていません（API キーが入りがちなため）。", " The part of the URL after ? was left out (it often holds API keys).") : "");
+        })
+        .catch(function (e) { note.className = "status err"; note.textContent = L("エラー: ", "Error: ") + e.message; })
+        .then(function () { exp.disabled = false; });
+    });
+    var box = el("textarea", { rows: 4, spellcheck: false, placeholder: L("共有された文をここに貼り付けます", "Paste a shared card here") });
+    box.style.cssText = "width:100%;font-family:monospace;font-size:12px";
+    var imp = el("button", { type: "button", className: "ghost", text: L("取り込む", "Import") });
+    imp.addEventListener("click", function () {
+      if (!box.value.trim()) return;
+      if (!confirm(L("いまの下書き（" + (w.title || defaultLabel(w.id)) + "）を置き換えます。よろしいですか？", "This replaces the current draft. Continue?"))) return;
+      imp.disabled = true;
+      api("/api/widgets/import", { method: "POST", body: JSON.stringify({ text: box.value, id: w.id }) })
+        .then(function (r) {
+          var next = toDraft(r.def);
+          drafts[selected] = next;
+          renderTabs();
+          renderForm();
+          var st = $("wgStatus");
+          if (st) { st.className = "status ok"; st.textContent = L("取り込みました。「試しに取得」で確かめてから「全て保存」を押してください。", "Imported. Check it with \"Try fetching\", then press Save all."); }
+          document.dispatchEvent(new Event("change"));
+        })
+        .catch(function (e) { note.className = "status err"; note.textContent = L("取り込めません: ", "Can't import: ") + e.message; })
+        .then(function () { imp.disabled = false; });
+    });
+    return field(L("共有", "Share"), L(
+      "カードの作り方（取得先・値の場所・見せ方・しきい値）を文にして、ほかの人に渡せます。ヘッダー・外から送るトークン・監視する先は含まれません。",
+      "Share how a card is built (source, value path, look, thresholds) as text. Headers, push tokens and monitor targets are never included."
+    ), [el("div", { className: "row" }, [exp, imp]), out, box, note]);
   }
 
   function fmt(n) {

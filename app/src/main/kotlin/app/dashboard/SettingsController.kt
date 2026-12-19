@@ -1,6 +1,9 @@
 package app.dashboard
 
 import app.dashboard.data.CardLayout
+import app.dashboard.data.HookSanitize
+import app.dashboard.data.HooksInfo
+import app.dashboard.data.HooksPatch
 import app.dashboard.data.Config
 import app.dashboard.data.MemoConfig
 import app.dashboard.data.MemoPatch
@@ -28,6 +31,9 @@ import app.dashboard.data.PhotoRepository
 import app.dashboard.data.GITHUB_DAYS
 import app.dashboard.data.GithubConfig
 import app.dashboard.data.GithubPatch
+import app.dashboard.data.HOME_INTERVALS
+import app.dashboard.data.HomeConfig
+import app.dashboard.data.HomePatch
 import app.dashboard.i18n.L
 import app.dashboard.server.Auth
 import app.dashboard.server.DashboardServer
@@ -63,6 +69,7 @@ class SettingsController(private val graph: AppGraph) {
             request.photos?.let { next = next.copy(photos = applyPhotos(next.photos, it)) }
             request.ships?.let { next = next.copy(ships = next.ships.copy(apiKey = secret(next.ships.apiKey, it.apiKey))) }
             request.github?.let { next = next.copy(github = applyGithub(next.github, it)) }
+            request.home?.let { next = next.copy(home = applyHome(next.home, it)) }
             request.widgets?.let { next = next.copy(widgets = applyWidgets(next.widgets, it)) }
             next
         }
@@ -126,6 +133,7 @@ class SettingsController(private val graph: AppGraph) {
         if (c.display.showCountdown) runCatching { graph.holidays.refreshNow() }
         if (c.display.showPhotos && c.photos.enabled) runCatching { graph.photos.refreshNow() }
         if (c.display.showGithub) runCatching { graph.github.refreshNow() }
+        if (c.display.showHome) runCatching { graph.home.refreshNow() }
         if (c.display.showHealth) runCatching { graph.healthRepo.refreshNow() }
         runCatching { graph.widgets.refreshNow() }
     }
@@ -179,6 +187,35 @@ class SettingsController(private val graph: AppGraph) {
         return notifyApiInfo()
     }
 
+    // ------------------------------------------------------------ Webhook の受け口
+
+    fun hooksInfo(): HooksInfo {
+        val c = graph.config.get()
+        val ip = graph.wifi.snapshot().ipAddress
+        return HooksInfo(
+            allowControl = c.hooks.allowControl,
+            items = c.hooks.items,
+            lanUrl = ip?.takeIf { c.lan.enabled }?.let { "http://$it:${DashboardServer.PORT}/api/hook/" },
+            lanEnabled = c.lan.enabled,
+        )
+    }
+
+    /** 口の一覧と「操作もできる口を許す」を直す（その場で保存。「全て保存」は通さない）。 */
+    fun updateHooks(patch: HooksPatch): HooksInfo {
+        graph.config.update { c -> c.copy(hooks = HookSanitize.patch(c.hooks, patch, ::newNotifyToken)) }
+        return hooksInfo()
+    }
+
+    // ------------------------------------------------------------ カメラ
+
+    fun cameraInfo(): app.dashboard.data.CameraInfo = app.dashboard.data.CameraSanitize.info(graph.config.get().camera)
+
+    /** カメラの一覧を直す（その場で保存。パスワードは書き込み専用）。 */
+    fun updateCamera(patch: app.dashboard.data.CameraPatch): app.dashboard.data.CameraInfo {
+        graph.config.update { c -> c.copy(camera = app.dashboard.data.CameraSanitize.patch(c.camera, patch)) }
+        return cameraInfo()
+    }
+
     private fun newNotifyToken(): String =
         ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
@@ -227,6 +264,7 @@ class SettingsController(private val graph: AppGraph) {
             a.train != b.train || a.calendar != b.calendar || a.stocks != b.stocks || a.crypto != b.crypto ||
             a.photos.enabled != b.photos.enabled || a.photos.albumUrl != b.photos.albumUrl ||
             a.github.user != b.github.user || a.github.token != b.github.token || a.github.days != b.github.days ||
+            a.home.remoToken != b.home.remoToken || a.home.switchbotToken != b.home.switchbotToken || a.home.switchbotSecret != b.home.switchbotSecret ||
             a.display.language != b.display.language
 
     private fun applyMemo(current: MemoConfig, patch: MemoPatch): MemoConfig {
@@ -271,6 +309,16 @@ class SettingsController(private val graph: AppGraph) {
         // 選択肢に無い秒数は、いちばん近い選択肢に丸める
         intervalSec = (patch.intervalSec ?: current.intervalSec).let { s -> PhotoRepository.INTERVALS.minBy { kotlin.math.abs(it - s) } },
         shuffle = patch.shuffle ?: current.shuffle,
+        screensaverStyle = (patch.screensaverStyle ?: current.screensaverStyle).takeIf { it in app.dashboard.data.SCREENSAVER_STYLES } ?: "plain",
+    )
+
+    private fun applyHome(current: HomeConfig, patch: HomePatch) = current.copy(
+        remoToken = secret(current.remoToken, patch.remoToken),
+        switchbotToken = secret(current.switchbotToken, patch.switchbotToken),
+        switchbotSecret = secret(current.switchbotSecret, patch.switchbotSecret),
+        intervalMin = patch.intervalMin?.let { m -> HOME_INTERVALS.minBy { kotlin.math.abs(it - m) } } ?: current.intervalMin,
+        // 機器の名前（service:id）。長さと件数を抑える
+        hidden = patch.hidden?.map { it.trim().take(80) }?.filter { it.isNotEmpty() }?.distinct()?.take(60) ?: current.hidden,
     )
 
     private fun applyGithub(current: GithubConfig, patch: GithubPatch) = current.copy(

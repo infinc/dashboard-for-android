@@ -45,6 +45,7 @@ import app.dashboard.BuildConfig
 import app.dashboard.i18n.L
 import app.dashboard.ui.common.WdIcons
 import app.dashboard.ui.theme.tu
+import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
@@ -60,11 +61,20 @@ private val NightTop = Color(0xFF040814)
 private val NightBottom = Color(0xFF102A4A)
 
 /**
+ * バージョンの絵（設定「情報」でバージョンを 5 回押すと出る）。版ごとに絵が違う: v1.3.3 は極光の夜、それ以外は雨の夜。
+ * 次の版の絵を足すときは、ここの分岐に足す。
+ */
+@Composable
+internal fun VersionArt(onBack: () -> Unit) {
+    if (shortVersion(BuildConfig.VERSION_LABEL) == "v1.3.3") AuroraVersionArt(onBack) else RainVersionArt(onBack)
+}
+
+/**
  * 雨の夜の街。にじんだ街の灯・斜めに降る雨・ビルの窓明かり・ときどき光る稲妻の上にバージョンを出し、
  * 手前のガラスには雨粒がついて、ときどき流れ落ちる。画面を押すと稲妻が光る。左上の「<」と戻る操作で閉じる。
  */
 @Composable
-internal fun VersionArt(onBack: () -> Unit) {
+private fun RainVersionArt(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val version = remember { shortVersion(BuildConfig.VERSION_LABEL) }
     val scene = remember { RainScene() }
@@ -328,5 +338,147 @@ private class RainScene {
     private fun hash(a: Int, b: Int): Float {
         val v = sin(a * 12.9898f + b * 78.233f) * 43758.547f
         return v - floor(v)
+    }
+}
+
+
+private val AuroraGreen = Color(0xFF5CFFB0)
+private val AuroraViolet = Color(0xFFA77BFF)
+private val SkyTop = Color(0xFF02040C)
+private val SkyBottom = Color(0xFF0B1E33)
+
+/** v1.3.3 の版の絵。極光の夜: 揺れるオーロラ・またたく星・流れ星（画面を押すと流れる）。左上の「<」と戻る操作で閉じる。 */
+@Composable
+private fun AuroraVersionArt(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val version = remember { shortVersion(BuildConfig.VERSION_LABEL) }
+    val scene = remember { AuroraScene() }
+    var now by remember { mutableLongStateOf(0L) }
+    var start by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos {
+            if (start == 0L) start = it
+            now = it
+        }
+    }
+    val elapsed = (now - start) / 1e9f
+
+    Box(
+        Modifier.fillMaxSize().background(SkyTop)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { scene.shoot(elapsed) },
+    ) {
+        Canvas(Modifier.fillMaxSize()) { scene.draw(this, elapsed) }
+
+        val intro = (elapsed / 1.8f).coerceIn(0f, 1f)
+        val ease = 1f - (1f - intro) * (1f - intro)
+        Column(
+            Modifier.align(Alignment.Center).graphicsLayer {
+                translationY = -size.height * 0.1f + (1f - ease) * 24.dp.toPx()
+                alpha = ease
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "DASHBOARD", color = Color.White.copy(alpha = 0.75f), fontSize = 18.tu, fontWeight = FontWeight.Light,
+                letterSpacing = 0.9.em, style = TextStyle(shadow = Shadow(AuroraGreen, blurRadius = 12f)),
+            )
+            Text(
+                version, fontSize = 128.tu, fontWeight = FontWeight.Thin, textAlign = TextAlign.Center, letterSpacing = 0.04.em,
+                style = TextStyle(
+                    brush = Brush.verticalGradient(0f to Color.White, 0.55f to Color(0xFFD8FFEC), 1f to AuroraViolet),
+                    shadow = Shadow(AuroraGreen.copy(alpha = 0.5f + 0.3f * sin(elapsed * 0.9f).let { it * it }), blurRadius = 36f),
+                ),
+            )
+            Text(
+                "AURORA NIGHT", color = AuroraGreen.copy(alpha = 0.55f + 0.3f * sin(elapsed * 1.1f).let { it * it }),
+                fontSize = 16.tu, fontFamily = FontFamily.Monospace, letterSpacing = 0.7.em,
+                style = TextStyle(shadow = Shadow(AuroraGreen, blurRadius = 10f)),
+            )
+        }
+
+        Box(
+            Modifier.align(Alignment.TopStart).padding(14.dp).size(52.dp)
+                .clip(RoundedCornerShape(26.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(WdIcons.Back, L("戻る", "Back"), tint = AuroraGreen, modifier = Modifier.size(30.dp))
+        }
+    }
+}
+
+private class AuroraScene {
+    private class Star(val x: Float, val y: Float, val r: Float, val phase: Float, val speed: Float)
+    private class Meteor(val at: Float, val x: Float, val y: Float, val angle: Float)
+
+    private val rnd = Random(System.nanoTime())
+    private val stars = List(140) { Star(rnd.nextFloat(), rnd.nextFloat() * 0.8f, 0.6f + rnd.nextFloat() * 1.4f, rnd.nextFloat() * 6.28f, 0.6f + rnd.nextFloat() * 2f) }
+    private val meteors = ArrayDeque<Meteor>()
+    private var nextAuto = 2.5f
+
+    fun shoot(t: Float) {
+        meteors.addLast(Meteor(t, 0.1f + rnd.nextFloat() * 0.8f, rnd.nextFloat() * 0.3f, 0.35f + rnd.nextFloat() * 0.3f))
+        while (meteors.size > 6) meteors.removeFirst()
+    }
+
+    fun draw(scope: DrawScope, t: Float) = with(scope) {
+        val w = size.width
+        val h = size.height
+        if (t >= nextAuto) { shoot(t); nextAuto = t + 4f + rnd.nextFloat() * 5f }
+        drawRect(Brush.verticalGradient(0f to SkyTop, 1f to SkyBottom))
+
+        stars.forEach { s ->
+            val a = 0.35f + 0.65f * (0.5f + 0.5f * sin(t * s.speed + s.phase))
+            drawCircle(Color.White.copy(alpha = a), s.r * density, Offset(s.x * w, s.y * h))
+        }
+
+        // オーロラ: 縦の筋を横に並べ、高さと位置をゆっくり揺らす
+        val cols = 96
+        val bandW = w / cols
+        for (band in 0 until 3) {
+            val base = h * (0.28f + 0.1f * band)
+            val color = if (band == 1) AuroraViolet else AuroraGreen
+            for (i in 0 until cols) {
+                val x = i * bandW
+                val u = i / cols.toFloat()
+                val wave = sin(u * 2f * PI.toFloat() * (1.2f + band * 0.5f) + t * (0.35f + 0.15f * band) + band * 1.7f)
+                val wave2 = sin(u * 9f - t * 0.6f + band)
+                val top = base + wave * h * 0.07f
+                val height = h * (0.22f + 0.06f * wave2) * (0.6f + 0.4f * sin(u * 3.1f + t * 0.25f + band).let { it * it })
+                val a = (0.10f + 0.10f * (0.5f + 0.5f * wave2)) * (if (band == 1) 0.8f else 1f)
+                drawRect(
+                    Brush.verticalGradient(0f to Color.Transparent, 0.35f to color.copy(alpha = a), 1f to Color.Transparent, startY = top, endY = top + height),
+                    Offset(x, top), androidx.compose.ui.geometry.Size(bandW + 1f, height),
+                )
+            }
+        }
+
+        // 山の影
+        val ridge = Path().apply {
+            moveTo(0f, h)
+            var x = 0f
+            while (x <= w + 20f) {
+                lineTo(x, h * (0.86f - 0.07f * sin(x / w * 7f + 1f) - 0.04f * sin(x / w * 17f)))
+                x += 20f
+            }
+            lineTo(w, h)
+            close()
+        }
+        drawPath(ridge, Color(0xFF030710))
+
+        // 流れ星
+        meteors.removeAll { t - it.at > 1.2f }
+        meteors.forEach { m ->
+            val p = (t - m.at) / 1.2f
+            val len = 0.14f * w
+            val dx = kotlin.math.cos(m.angle)
+            val dy = kotlin.math.sin(m.angle)
+            val hx = m.x * w + dx * p * w * 0.5f
+            val hy = m.y * h + dy * p * w * 0.5f
+            val fade = (1f - p).coerceIn(0f, 1f)
+            drawLine(
+                Brush.linearGradient(0f to Color.Transparent, 1f to Color.White.copy(alpha = fade), start = Offset(hx - dx * len, hy - dy * len), end = Offset(hx, hy)),
+                Offset(hx - dx * len, hy - dy * len), Offset(hx, hy), strokeWidth = 2.2f * density, cap = StrokeCap.Round,
+            )
+        }
     }
 }

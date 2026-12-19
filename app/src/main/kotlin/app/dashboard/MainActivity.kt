@@ -84,7 +84,8 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(config.configVersion) { applyBrightness(dimmed) }
             // 減光中でも通知が読めるよう、バナーが出ている間だけ明るくする
-            LaunchedEffect(toast != null) { if (toast != null) wakeForNotice() else restoreAfterNotice() }
+            val quakeAlert by vm.quakeAlert.collectAsStateWithLifecycle()
+            LaunchedEffect(toast != null || quakeAlert != null) { if (toast != null || quakeAlert != null) wakeForNotice() else restoreAfterNotice() }
             LaunchedEffect(browserUrl) { vm.setActive(browserUrl == null && resumed) }
             // 設定・ブラウズの下のカードの絵（ハムスターなど）は描き直さない
             LaunchedEffect(settingsOpen, browserUrl) { setCovered("overlay", settingsOpen || browserUrl != null) }
@@ -103,7 +104,7 @@ class MainActivity : ComponentActivity() {
                 cardRadius = config.display.cardRadius.dp,
             ) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
-                    DashboardScreen(vm, onOpenSettings = { if (graph.auth.settingsLocked()) askPin = true else settingsOpen = true }, onOpenBrowser = { browserUrl = "" })
+                    DashboardScreen(vm, onOpenSettings = { if (graph.auth.settingsLocked()) askPin = true else settingsOpen = true }, onOpenBrowser = { browserUrl = it })
                     if (askPin) SettingsPinDialog(graph, onUnlock = { askPin = false; settingsOpen = true }, onDismiss = { askPin = false; hideSystemBars() })
                     if (settingsOpen) SettingsPanel(graph, onClose = { settingsOpen = false }, onOpenBrowser = { browserUrl = it })
                     browserUrl?.let { url ->
@@ -172,6 +173,7 @@ class MainActivity : ComponentActivity() {
     /** 明るさは常にこのウィンドウが決める（端末の自動輝度に任せると壁掛けでは明滅する）。 */
     private fun applyBrightness(dimmed: Boolean) {
         this.dimmed = dimmed
+        app.dashboard.ui.common.setSlowTick(dimmed)
         val display = graph.config.get().display
         val brightness = (if (dimmed) display.idleDimBrightness else display.normalBrightness).toFloat()
         // 触るたび（ドラッグ中は 1 秒に数十回）呼ばれる。同じ値なら window.attributes を設定し直さない（再レイアウトが走るため）

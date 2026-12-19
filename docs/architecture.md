@@ -418,6 +418,15 @@ Spotify は平文 HTTP の折り返しを 127.0.0.1 にしか認めないので�
 
 ---
 
+### 3-19. 追加した仕組み（2026-12-19）
+
+- **APK の署名**: `ApkSignature.verify()`（Tink の `Ed25519Verify`。`java.security` の Ed25519 は API 33 以降なので使わない）。`AppUpdater.download()` が SHA-256 の後に `.sig` を取り、合わなければ APK を消して失敗にする。鍵・署名は `tools/sign-apk.mjs`、`build-apk.sh` が呼ぶ。公開鍵を変えると古い版から更新できなくなる。
+- **プライバシーモード**: 3 段（そのまま / `privacyMasked` = ぼかす / `privacyCards` = 全部伏せる）。`PrivacyState.covers()` を、全画面を開く・閉じる、通知の本文、カメラの取得の判定に使う。自動（`privacyAuto`）は `PrivacyState.tick()` を `DashboardService` の 15 秒ごとの見回りが呼ぶ。新しいカードを足すときは、伏せるべきなら `DEFAULT_PRIVACY_CARDS` に足す（既存の設定は変えない）。
+- **カメラ**: `CameraRepository`（https は Ktor、LAN の http は `LanHttp`）。取得は `DashboardViewModel.cameraTick()`（表示中・伏せていないときだけ）。一覧は「全て保存」を通さず `/api/camera/config` へその場で保存（パスワードは書き込み専用）。`PresetController.keep()` はカメラ・Webhook を引き継ぐ。
+- **声の操作**: `VoiceCommands.parse()`（純粋な関数）→ `DashboardViewModel.voiceCommand()`。全画面の開閉は `openRequests` を `DashboardScreen` が受ける。
+- **Webhook**: `HookRouter`（純粋な部分）と `DashboardServer` の `/api/hook/{name}`。口ごとに `NotifyGate`。
+- **写真の全画面**: `photos.screensaverStyle`。コラージュのときだけ `DashboardViewModel` が 4 枚を持つ。
+
 ## 4. 設定画面の構造
 
 左にメニュー、右に選んだ項目の設定だけを出す。ダッシュボードのカードは 1 枚 = 1 項目で、
@@ -428,7 +437,7 @@ Spotify は平文 HTTP の折り返しを 127.0.0.1 にしか認めないので�
 カード … 時刻 天気 防災 LINE メモ 時間別予報 Spotify
          Wi-Fi 端末状態 ニュース 週間予報 タイマー 今日の単語
          アナログ時計 予定表 運行情報 雨雲レーダー 日の出・月 カウントダウン 今日は何の日 株価 暗号通貨
-         飛行機 船舶 GitHub Todo 空気・体調 自作カード ハムスター
+         飛行機 船舶 GitHub Todo 空気・体調 六曜・旧暦 今日の一句・名言 スマートホーム 自作カード ハムスター
 端末   … ホームアプリ（電池の最適化を含む）/ ネットワーク（LAN 公開）
 ```
 
@@ -437,10 +446,11 @@ Spotify は平文 HTTP の折り返しを 127.0.0.1 にしか認めないので�
 
 | Web の API | 扱うもの |
 |---|---|
-| `POST /api/settings` | 「全て保存」（`SaveAllRequest`: 公開設定・LINE メモ・Spotify・運行情報・予定表・写真・船舶（API キー）・GitHub・自作カード） |
+| `POST /api/settings` | 「全て保存」（`SaveAllRequest`: 公開設定・LINE メモ・Spotify・運行情報・予定表・写真・船舶（API キー）・GitHub・スマートホーム・自作カード） |
 | `GET/POST /api/widgets/config` / `POST /api/widgets/test` | 自作カードの外から送る口（オン・オフ・トークン）/ 下書きのまま 1 回だけ取りに行く「試しに取得」 |
 | `POST /api/widgets/{w1〜w4}` | 自作カードへ値を送る（`Authorization: Bearer`。CSRF は見ない） |
-| `POST /api/layout/check` | カードの表示を切り替える前の「画面に収まるか」の確認と、合わせ直した配置・「カードの配置」に描く並び（3-2） |
+| `GET /remote` / `GET /api/remote/state` / `POST /api/remote/preset`・`timer`・`privacy` | スマホ向けリモコン（プリセット・タイマー・プライバシーモード。LAN 公開と PIN が要る） |
+| `POST /api/layout/check` | カードの表示を切り替える前の「画面に収まるか」の確認と、合わせ直した配置・「カードの配置」に描く並び（横向きと縦向き。3-2） |
 | `POST /api/wallpaper` / `POST /api/wallpaper/clear` | 背景画像の設定（本文は画像ファイル、25 MB まで）・解除 |
 | `GET /api/train/railways` / `POST /api/train/railways/reload` | 運行情報の路線の一覧（設定画面で選ぶ）/ 読み直し |
 | `POST /api/lan` | PIN と LAN 公開（PIN は PBKDF2 + ソルト、平文は保持しない） |

@@ -289,7 +289,15 @@ data class VolcanoInfo(
 // ---------------------------------------------------------------- フィード
 
 @Serializable
-data class FeedItem(val title: String, val source: String? = null, val publishedAt: String? = null)
+data class FeedItem(
+    val title: String,
+    val source: String? = null,
+    val publishedAt: String? = null,
+    /** 記事の要約（description・summary を [FeedText.clean] で整えたもの。全画面のリーダーが使う）。 */
+    val summary: String? = null,
+    /** 記事の URL（http・https のみ）。 */
+    val link: String? = null,
+)
 
 @Serializable
 data class FeedState(
@@ -347,6 +355,14 @@ data class SpotifyState(
     val durationMs: Long? = null,
     val fetchedAt: Long = 0,
     val lastError: String? = null,
+    /** 再生中の曲の ID（「いいね」の確認と登録に使う）。 */
+    val trackId: String? = null,
+    /** キューの先頭（次に流れる曲）の「曲名 ・ アーティスト名」。取れないときは null。 */
+    val nextTrack: String? = null,
+    /** 「いいね」（ライブラリへの保存）済みか。権限が無い・確かめられないときは null。 */
+    val liked: Boolean? = null,
+    /** ライブラリの権限が無い（連携をやり直すと使える）。 */
+    val likeNeedsReauth: Boolean = false,
 )
 
 // ---------------------------------------------------------------- 設定
@@ -423,6 +439,8 @@ data class DisplayConfig(
      */
     val normalBrightness: Double = 1.0,
     val burnInShiftEnabled: Boolean = true,
+    /** 声の操作（フッターのマイクのボタン）。既定はオフ（マイクの権限を求めるため）。 */
+    val voiceEnabled: Boolean = false,
     /** 全画面（Spotify・時刻・暗号通貨・雨雲レーダー・写真など）の間も焼き付き防止のずらしを掛けるか。[burnInShiftEnabled] がオフなら効かない。 */
     val fullscreenShiftEnabled: Boolean = true,
     /** 一定時間タッチが無いときに画面を暗くする（バックライト自体を落とす）。 */
@@ -469,6 +487,9 @@ data class DisplayConfig(
 
     /** Wi-Fi カードの回る地球。 */
     val wifiShowGlobe: Boolean = true,
+    /** ハムスター・地球儀の描き直しのコマ数（1 秒あたり。[ANIM_FPS] のどれか）。多いほどなめらかで、CPU を食う。 */
+    val hamsterFps: Int = 15,
+    val globeFps: Int = 10,
 
     // ------------------------------------------------ 後から足したカード
     // 既定はすべて非表示。既定の 12 枚で横向きの画面がちょうど 4 行埋まっているため、
@@ -490,6 +511,28 @@ data class DisplayConfig(
     val showGithub: Boolean = false,
     val showTodo: Boolean = false,
     val showHealth: Boolean = false,
+    val showCamera: Boolean = false,
+    /**
+     * プライバシーモード（フッターの目のボタン）がオンの間、中身を伏せるカード（[CardLayout.Card] の名前）。
+     * 伏せたカードには見出しと「非表示中」だけを出す。
+     */
+    val privacyCards: List<String> = DEFAULT_PRIVACY_CARDS,
+    /** プライバシーモード中に「ぼかす」カード（[privacyCards] にも入っているカードは、そちら＝全部伏せるが勝つ）。 */
+    val privacyMasked: List<String> = emptyList(),
+    /** プライバシーモードを時刻や経過時間で自動に入れる・戻す設定。 */
+    val privacyAuto: PrivacyAuto = PrivacyAuto(),
+    /**
+     * 天気に合わせた背景の動き（雨・雪・雷・霧・星）。"off" | "auto"（今の天気に合わせる）| "rain" | "snow" | "storm" | "fog" | "stars"（試し用に固定）。
+     * 既定は "off"（描き直しが増えるので、古い端末で選んでもらう）。
+     */
+    val weatherFx: String = "off",
+    /** [weatherFx] の強さ（粒の数）。1〜3。 */
+    val weatherFxLevel: Int = 2,
+    /** 六曜・旧暦・二十四節気のカード。 */
+    val showLore: Boolean = false,
+    val showHome: Boolean = false,
+    /** 今日の一句・名言のカード。 */
+    val showQuote: Boolean = false,
     /** 自作カード（[WidgetsConfig] の w1〜w4）。 */
     val showWidget1: Boolean = false,
     val showWidget2: Boolean = false,
@@ -512,7 +555,29 @@ data class DisplayConfig(
      * 行の幅の合計が 24 列に満たないときは、右端がそのまま空く。縦に伸ばしたカードの下の列は、下の行では飛ばして並べる。
      */
     val cardLayout: List<List<CardSlot>> = emptyList(),
+    /**
+     * 縦向きの画面の配置（[cardLayout] と同じ形）。空なら 2 列に自動で並べる。
+     * 縦向きは幅が狭いので、最小の幅は 1.7 倍（[CardLayout.PORTRAIT_SCALE_PERCENT] %）、行は [CardLayout.PORTRAIT_ROWS] 行まで。
+     */
+    val cardLayoutPortrait: List<List<CardSlot>> = emptyList(),
 )
+
+/** プライバシーモードで既定で伏せるカード。個人の予定・メモ・写真が出るもの。 */
+/**
+ * プライバシーモードの自動。[scheduleFrom]〜[scheduleTo]（"HH:mm"、夜をまたいでもよい。どちらかが空なら使わない）の間は自動でオン、外れたら自動でオフ。
+ * 手で切り替えたら、次に境目が来るまでその状態を優先する。[autoOffMinutes] は手でオンにしてから n 分で戻す（0 は戻さない）。
+ */
+@Serializable
+data class PrivacyAuto(
+    val scheduleFrom: String = "",
+    val scheduleTo: String = "",
+    val autoOffMinutes: Int = 0,
+)
+
+/** 手でオンにしてから自動で戻すまでの分の選択肢。 */
+val PRIVACY_AUTO_OFF_MINUTES: List<Int> = listOf(0, 10, 30, 60, 180)
+
+val DEFAULT_PRIVACY_CARDS: List<String> = listOf("MEMO", "CALENDAR", "PHOTOS", "TODO", "CAMERA")
 
 /** 日付の書き方の選択肢（[DisplayConfig.clockDateFormat]）。Web の設定画面の #clockDateFormat も同じ並び。 */
 val DATE_FORMATS: List<String> = listOf("ja", "slash", "dmy", "long", "iso", "longNoDay")
@@ -589,6 +654,13 @@ data class DisasterConfig(
     val enabled: Boolean = false,
     /** この震度未満の地震は表示しない。"1".."7"、"5-"/"5+" 等の表記も来る。 */
     val minIntensity: String = "3",
+    /**
+     * 強震モニタのリアルタイム震度画像から、地点のまわりの揺れを見つけたら全画面で警報を出す（気象庁の発表を待たない保険）。
+     * 気象庁の緊急地震速報ではない。5 秒ごとに画像を取るので、既定は切。
+     */
+    val quakeAlert: Boolean = false,
+    /** 警報を出す震度の目安（3・4・5）。色から読むので公式の震度ではない。 */
+    val quakeAlertLevel: Int = 4,
 )
 
 @Serializable
@@ -596,7 +668,14 @@ data class FeedConfig(
     val enabled: Boolean = false,
     val urls: List<String> = emptyList(),
     val maxItems: Int = 6,
+    /** 全画面のリーダー（ニュースカードの全画面ボタン）に記事の要約を出す。 */
+    val showSummary: Boolean = true,
+    /** 全画面のリーダーの自動めくり（秒。0 で止める）。 */
+    val autoPageSec: Int = 15,
 )
+
+/** 自動めくりの選べる秒数（0 = しない）。 */
+val FEED_PAGE_SECONDS = listOf(0, 8, 15, 30, 60)
 
 /**
  * LINE から届いたメモの取得設定。
@@ -944,7 +1023,15 @@ data class PhotoConfig(
     val albumUrl: String? = null,
     val intervalSec: Int = 60,
     val shuffle: Boolean = true,
+    /** 全画面（写真カードの長押し）の見せ方。[SCREENSAVER_STYLES] のどれか。 */
+    val screensaverStyle: String = "plain",
 )
+
+/** 写真の全画面の見せ方。plain = そのまま、kenburns = ゆっくり拡大、clock = 時計と天気を重ねる、collage = 4 枚のタイル。 */
+val SCREENSAVER_STYLES = listOf("plain", "kenburns", "clock", "collage")
+
+/** 写真の全画面のコラージュのタイルの数。 */
+const val COLLAGE_TILES = 4
 
 @Serializable
 data class PhotoPublic(
@@ -952,6 +1039,7 @@ data class PhotoPublic(
     val albumUrlSet: Boolean = false,
     val intervalSec: Int = 60,
     val shuffle: Boolean = true,
+    val screensaverStyle: String = "plain",
 )
 
 /** アルバムの URL は書き込み専用。null は変更しない、空文字は消す。 */
@@ -961,6 +1049,7 @@ data class PhotoPatch(
     val albumUrl: String? = null,
     val intervalSec: Int? = null,
     val shuffle: Boolean? = null,
+    val screensaverStyle: String? = null,
 )
 
 /**
@@ -1280,6 +1369,76 @@ data class GithubState(
     val lastError: String? = null,
 )
 
+// ---------------------------------------------------------------- スマートホーム
+
+/** 取得の間隔（分）の選択肢。Nature Remo は 5 分に 30 回までなので、短くしても 2 分。 */
+val HOME_INTERVALS: List<Int> = listOf(2, 5, 10, 30)
+
+/**
+ * スマートホームのカード。Nature Remo（クラウド API）と SwitchBot（API v1.1）の温度・湿度・照度・人感・電力を出す。
+ * トークンとシークレットは秘密（書き込み専用）。[hidden] はカードに出さない機器（[HomeDevice.key]）。
+ * どちらのトークンも空なら通信しない。
+ */
+@Serializable
+data class HomeConfig(
+    val remoToken: String? = null,
+    val switchbotToken: String? = null,
+    val switchbotSecret: String? = null,
+    val intervalMin: Int = 5,
+    val hidden: List<String> = emptyList(),
+)
+
+@Serializable
+data class HomePublic(
+    val remoSet: Boolean = false,
+    val switchbotSet: Boolean = false,
+    val intervalMin: Int = 5,
+    val hidden: List<String> = emptyList(),
+)
+
+/** トークンとシークレットは書き込み専用。null は変更しない、空文字は消す。 */
+@Serializable
+data class HomePatch(
+    val remoToken: String? = null,
+    val switchbotToken: String? = null,
+    val switchbotSecret: String? = null,
+    val intervalMin: Int? = null,
+    val hidden: List<String>? = null,
+)
+
+/** 機器 1 台ぶんの値。取れなかった値は null。 */
+@Serializable
+data class HomeDevice(
+    /** "remo" | "switchbot" */
+    val service: String,
+    val id: String,
+    val name: String,
+    /** 機器の種類の見出し（Remo / 温湿度計 / スマートメーター / プラグ など）。 */
+    val kind: String = "",
+    val temperature: Double? = null,
+    val humidity: Int? = null,
+    val illuminance: Double? = null,
+    /** 人感センサーが直近で動きを見たか。 */
+    val motion: Boolean? = null,
+    /** 電力（W）。 */
+    val powerW: Int? = null,
+    /** 電力の直近の推移（古い順、最大 [HOME_HISTORY] 点）。 */
+    val powerHistory: List<Int> = emptyList(),
+    val battery: Int? = null,
+) {
+    /** 設定の [HomeConfig.hidden] に入れる名前。 */
+    val key: String get() = "$service:$id"
+}
+
+const val HOME_HISTORY = 24
+
+@Serializable
+data class HomeState(
+    val devices: List<HomeDevice> = emptyList(),
+    val fetchedAt: Long = 0,
+    val lastError: String? = null,
+)
+
 // ---------------------------------------------------------------- カウントダウン
 
 @Serializable
@@ -1348,6 +1507,7 @@ data class Config(
     val crypto: CryptoConfig = CryptoConfig(),
     val ships: ShipConfig = ShipConfig(),
     val github: GithubConfig = GithubConfig(),
+    val home: HomeConfig = HomeConfig(),
     /** プリセット（ここだけはプリセットを切り替えても変わらない。お気に入り・LAN・設定の PIN と同じ）。 */
     val presets: PresetsConfig = PresetsConfig(),
     /** アプリの設定画面を開くときの PIN。 */
@@ -1356,6 +1516,10 @@ data class Config(
     val notifyApi: NotifyApiConfig = NotifyApiConfig(),
     /** 自作カード（取得先と見せ方を設定で決めるカード）。 */
     val widgets: WidgetsConfig = WidgetsConfig(),
+    /** 名前つきの Webhook の受け口（POST /api/hook/{name}）。プリセットを切り替えても変わらない。 */
+    val hooks: HooksConfig = HooksConfig(),
+    /** ネットワークカメラ（最大 4 台）。パスワードを含むので、公開の形（[CameraInfo]）では返さない。 */
+    val camera: CameraConfig = CameraConfig(),
 )
 
 /**
@@ -1484,6 +1648,7 @@ data class PublicConfig(
     val crypto: CryptoConfig = CryptoConfig(),
     val ships: ShipPublic = ShipPublic(),
     val github: GithubPublic = GithubPublic(),
+    val home: HomePublic = HomePublic(),
     val widgets: WidgetsPublic = WidgetsPublic(),
     /** Web の設定画面が選択肢を組み立てるための一覧。アプリの設定画面と同じものを使う。 */
     val choices: SettingChoices = SettingChoices.ALL,
@@ -1503,6 +1668,7 @@ data class SettingChoices(
     val cardColors: List<Choice> = emptyList(),
     val cards: List<CardChoice> = emptyList(),
     val layoutRows: Int = CardLayout.LAYOUT_ROWS,
+    val portraitRows: Int = CardLayout.PORTRAIT_ROWS,
     val columns: Int = CardLayout.COLUMNS,
     /** 自作カードのひな形（Web の設定画面の「ひな形」）。 */
     val widgetTemplates: List<WidgetTemplateChoice> = emptyList(),
@@ -1566,6 +1732,7 @@ fun Config.toPublic() = PublicConfig(
         albumUrlSet = !photos.albumUrl.isNullOrBlank(),
         intervalSec = photos.intervalSec,
         shuffle = photos.shuffle,
+        screensaverStyle = photos.screensaverStyle,
     ),
     crypto = crypto,
     ships = ShipPublic(apiKeySet = !ships.apiKey.isNullOrBlank()),
@@ -1579,6 +1746,12 @@ fun Config.toPublic() = PublicConfig(
         showIssues = github.showIssues,
         showRepos = github.showRepos,
         showProfile = github.showProfile,
+    ),
+    home = HomePublic(
+        remoSet = !home.remoToken.isNullOrBlank(),
+        switchbotSet = !home.switchbotToken.isNullOrBlank() && !home.switchbotSecret.isNullOrBlank(),
+        intervalMin = home.intervalMin,
+        hidden = home.hidden,
     ),
     widgets = widgets.toPublic(),
 )
@@ -1597,6 +1770,7 @@ data class SaveAllRequest(
     val photos: PhotoPatch? = null,
     val ships: ShipPatch? = null,
     val github: GithubPatch? = null,
+    val home: HomePatch? = null,
     val widgets: WidgetsPatch? = null,
 )
 
@@ -1657,6 +1831,7 @@ data class DeviceState(
     val photos: PhotoState = PhotoState(),
     val crypto: CryptoState = CryptoState(),
     val github: GithubState = GithubState(),
+    val home: HomeState = HomeState(),
     val health: HealthState = HealthState(),
     val widgets: WidgetsState = WidgetsState(),
     val config: PublicConfig,
@@ -1690,3 +1865,12 @@ data class StatusResponse(
     /** 端末の中に残してある設定の控え（新しい順）。 */
     val backups: List<BackupInfo> = emptyList(),
 )
+
+/** ハムスター・地球儀のコマ数の選択肢（1 秒あたり）。描き直しの刻み（TICK_MS = 33ms）の 1・2・3・6 倍に当たる。 */
+val ANIM_FPS = listOf(30, 15, 10, 5)
+
+/** [fps] に近い選択肢（範囲外・古い値は丸める）。 */
+fun nearestAnimFps(fps: Int): Int = ANIM_FPS.minByOrNull { kotlin.math.abs(it - fps) } ?: 15
+
+/** コマ数 → 刻み（TICK_MS の何倍か）。 */
+fun animTickMultiple(fps: Int): Long = when (nearestAnimFps(fps)) { 30 -> 1L; 15 -> 2L; 10 -> 3L; else -> 6L }

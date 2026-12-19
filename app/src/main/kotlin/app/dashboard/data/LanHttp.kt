@@ -23,7 +23,7 @@ import java.net.URI
  */
 object LanHttp {
 
-    class Response(val status: Int, val headers: Map<String, String>, val body: String)
+    class Response(val status: Int, val headers: Map<String, String>, val body: String, val bytes: ByteArray = body.toByteArray(Charsets.UTF_8))
 
     class NotPrivate(host: String) : IOException("not a private address: $host")
 
@@ -112,7 +112,7 @@ object LanHttp {
         }
         val charset = headers["content-type"]?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.trim('"')
             ?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8
-        return Response(status, headers, String(bytes, charset))
+        return Response(status, headers, String(bytes, charset), bytes)
     }
 
     private fun readLine(input: InputStream): String? {

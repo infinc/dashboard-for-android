@@ -28,7 +28,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import app.dashboard.ui.common.awaitTick
+import app.dashboard.ui.common.tickEvery
+import app.dashboard.data.animTickMultiple
 import app.dashboard.ui.common.awaitUncovered
 import app.dashboard.ui.common.TICK_MS
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -278,7 +282,7 @@ private val SSID_MSG get() = mapOf(
 )
 
 @Composable
-fun WifiCard(wifi: WifiState?, stats: DeviceStats?, rssiHistory: List<Int?>, showGlobe: Boolean, modifier: Modifier) {
+fun WifiCard(wifi: WifiState?, stats: DeviceStats?, rssiHistory: List<Int?>, showGlobe: Boolean, globeFps: Int, modifier: Modifier) {
     val accent = LocalAccent.current
     WdCard("Wi-Fi", modifier, note = listOfNotNull(wifi?.ipAddress, wifi?.band).joinToString(SEP)) {
         if (wifi == null) return@WdCard
@@ -316,7 +320,7 @@ fun WifiCard(wifi: WifiState?, stats: DeviceStats?, rssiHistory: List<Int?>, sho
                 }
                 Sparkline(rssiHistory, Modifier.fillMaxWidth().height(16.dp).padding(top = 3.dp))
             }
-            if (showGlobe) Globe(Modifier.size(78.dp))
+            if (showGlobe) Globe(Modifier.size(78.dp), globeFps)
         }
     }
 }
@@ -403,34 +407,61 @@ private val GLOBE_SEA_LIGHT = Color(0xFF26364A)
 /** 1 周の時間（ms）。 */
 private const val GLOBE_TURN_MS = 18_000L
 
+/** 地球儀の海岸線の帯（陸と印）を、見えている大きさ（[unit] = 1 単位あたりの px）で 1 回だけ絵にして持つ。 */
+private class GlobeStrip {
+    private var bitmap: ImageBitmap? = null
+    private var unit = 0f
+
+    fun get(land: Path, unit: Float, scope: androidx.compose.ui.graphics.drawscope.DrawScope): ImageBitmap {
+        bitmap?.let { if (this.unit == unit) return it }
+        val w = (GlobeData.STRIP_WIDTH * unit).roundToInt().coerceAtLeast(1)
+        val h = (48f * unit).roundToInt().coerceAtLeast(1)
+        val bmp = ImageBitmap(w, h)
+        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(scope, scope.layoutDirection, androidx.compose.ui.graphics.Canvas(bmp), Size(w.toFloat(), h.toFloat())) {
+            scale(unit, pivot = Offset.Zero) {
+                drawPath(land, Color.White.copy(alpha = 0.72f))
+                drawCircle(Color(0x4DFF4D4D), 2.3f, Offset(GlobeData.MARK_X, GlobeData.MARK_Y))
+                drawCircle(Color(0xFFFF4D4D), 1f, Offset(GlobeData.MARK_X, GlobeData.MARK_Y))
+            }
+        }
+        this.unit = unit
+        bitmap = bmp
+        return bmp
+    }
+}
+
 /** 海岸線の帯を円でくり抜いた中で左へ流し、回っているように見せる（1 周 18 秒）。 */
 @Composable
-private fun Globe(modifier: Modifier) {
+private fun Globe(modifier: Modifier, fps: Int) {
+    val fps by rememberUpdatedState(fps)
     val land = remember {
         Path().apply {
             fillType = PathFillType.EvenOdd
             GlobeData.LAND.forEach { addPath(PathParser().parsePathString(it).toPath()) }
         }
     }
-    // ゆっくりなので 10 コマ/秒で足りる。ほかの絵と同じ刻み（awaitTick）で描き直し、自分の層だけを描き直す
+    // ゆっくりなので 7〜8 コマ/秒で足りる。ほかの絵と同じ刻み（awaitTick）で描き直し、自分の層だけを描き直す
     var spin by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var t = withFrameMillis { it }
         while (true) {
             awaitUncovered()
-            t = awaitTick(t, TICK_MS * 3) { spin = (it % GLOBE_TURN_MS) / GLOBE_TURN_MS.toFloat() * GlobeData.STRIP_WIDTH }
+            t = awaitTick(t, tickEvery(TICK_MS * animTickMultiple(fps))) { spin = (it % GLOBE_TURN_MS) / GLOBE_TURN_MS.toFloat() * GlobeData.STRIP_WIDTH }
         }
     }
+    val strip = remember { GlobeStrip() }
+    val clip = remember { Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(24f, 24f), 19f)) } }
     Canvas(modifier.graphicsLayer()) {
-        scale(size.minDimension / 48f, pivot = Offset.Zero) {
+        val unit = size.minDimension / 48f
+        // 海岸線の帯は複雑な図形なので、毎コマ描くと重い。大きさが決まったら 1 回だけ絵にして、あとは絵をずらすだけにする
+        val bitmap = strip.get(land, unit, this)
+        scale(unit, pivot = Offset.Zero) {
             val center = Offset(24f, 24f)
             drawCircle(if (Wd.palette.light) GLOBE_SEA_LIGHT else Color.White.copy(alpha = 0.06f), 19f, center)
-            clipPath(Path().apply { addOval(androidx.compose.ui.geometry.Rect(center, 19f)) }) {
+            clipPath(clip) {
                 for (copy in -1..1) {
                     translate(copy * GlobeData.STRIP_WIDTH - spin, 0f) {
-                        drawPath(land, Color.White.copy(alpha = 0.72f))
-                        drawCircle(Color(0x4DFF4D4D), 2.3f, Offset(GlobeData.MARK_X, GlobeData.MARK_Y))
-                        drawCircle(Color(0xFFFF4D4D), 1f, Offset(GlobeData.MARK_X, GlobeData.MARK_Y))
+                        scale(1f / unit, pivot = Offset.Zero) { drawImage(bitmap, filterQuality = FilterQuality.Low) }
                     }
                 }
                 val grid = Color.White.copy(alpha = 0.22f)
@@ -515,6 +546,16 @@ fun SpotifyCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = if (big) 6.dp else 4.dp),
                             )
+                            sp.nextTrack?.let {
+                                Text(
+                                    L("次: $it", "Next: $it"),
+                                    color = Wd.Text3,
+                                    fontSize = 11.tu,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 3.dp),
+                                )
+                            }
                         }
                     }
                     if (!big) {
@@ -525,6 +566,9 @@ fun SpotifyCard(
                                 if (sp.playing) ControlButton(WdIcons.Pause) { onControl("pause") }
                                 else ControlButton(WdIcons.Play) { onControl("play") }
                                 ControlButton(WdIcons.Next) { onControl("next") }
+                                sp.liked?.let { liked ->
+                                    ControlButton(if (liked) WdIcons.HeartFilled else WdIcons.HeartOutline) { onControl(if (liked) "unlike" else "like") }
+                                }
                             }
                         }
                     }

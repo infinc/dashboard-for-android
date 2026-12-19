@@ -14,7 +14,7 @@ import kotlin.math.min
 /**
  * 利用者が設定した RSS / Atom フィードの見出しを取得する。
  *
- * 本文は扱わず見出しだけにしている。壁掛けの距離から読めるのは見出しまでで、
+ * 本文は持たず、見出しと短い要約（200 字まで。全画面のリーダー用）とリンクだけ。壁掛けの距離から読めるのは見出しまでで、
  * 本文まで持つとメモリと描画コストに対して得られるものが小さいため。
  */
 class FeedRepository(
@@ -123,6 +123,9 @@ class FeedRepository(
         var inEntry = false
         var title: String? = null
         var published: String? = null
+        var summary: String? = null
+        var content: String? = null
+        var link: String? = null
         var depthTag: String? = null
 
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
@@ -130,7 +133,13 @@ class FeedRepository(
                 XmlPullParser.START_TAG -> {
                     depthTag = parser.name.lowercase()
                     if (depthTag == "item" || depthTag == "entry") {
-                        inEntry = true; title = null; published = null
+                        inEntry = true; title = null; published = null; summary = null; content = null; link = null
+                    }
+                    // Atom は <link href="…" rel="alternate"/>（rel が無いのも記事のリンク）
+                    if (inEntry && depthTag == "link" && link == null) {
+                        val rel = parser.getAttributeValue(null, "rel")
+                        val href = parser.getAttributeValue(null, "href")
+                        if (href != null && (rel == null || rel == "alternate")) link = href
                     }
                 }
 
@@ -139,13 +148,18 @@ class FeedRepository(
                     if (text.isNotEmpty()) when (depthTag) {
                         "title" -> if (inEntry) { if (title == null) title = text } else if (channelTitle == null) channelTitle = text
                         "pubdate", "published", "updated" -> if (inEntry && published == null) published = text
+                        "description", "summary" -> if (inEntry && summary == null) summary = text
+                        "content", "content:encoded" -> if (inEntry && content == null) content = text
+                        "link" -> if (inEntry && link == null) link = text
                     }
                 }
 
                 XmlPullParser.END_TAG -> {
                     val name = parser.name.lowercase()
                     if (name == "item" || name == "entry") {
-                        title?.let { items += FeedItem(it, channelTitle, published) }
+                        title?.let {
+                            items += FeedItem(it, channelTitle, published, FeedText.clean(summary ?: content), FeedText.safeLink(link))
+                        }
                         inEntry = false
                     }
                     depthTag = null

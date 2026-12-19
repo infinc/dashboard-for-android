@@ -80,6 +80,12 @@ object Astro {
         )
     }
 
+    /** 新月（通し番号 [k]）の瞬間のユリウス日。旧暦の計算（[Calendrical]）が使う。 */
+    internal fun newMoonJd(k: Int): Double = phaseJd(k.toDouble(), full = false)
+
+    internal const val SYNODIC_DAYS = SYNODIC
+    internal const val UNIX_EPOCH_JD = JD_UNIX_EPOCH
+
     private fun jdToMs(jd: Double): Long = ((jd - JD_UNIX_EPOCH) * 86_400_000.0).toLong()
 
     /** 通し番号 [k]（新月は整数、満月は .5）の瞬間のユリウス日（Meeus 49.1 と表 49.A）。 */

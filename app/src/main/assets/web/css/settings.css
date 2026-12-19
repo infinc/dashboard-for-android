@@ -120,6 +120,7 @@ button {
   background: var(--accent); color: #04222C; border: 0; border-radius: 10px;
   padding: 10px 18px; font-size: 14px; font-weight: 650; cursor: pointer; font-family: inherit;
 }
+button.ghost.active { border-color: var(--accent); color: var(--accent); }
 button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 500; }
 button.wide { width: 100%; padding: 9px 12px; font-size: 12.5px; }
 button:active { transform: translateY(1px); }

@@ -273,6 +273,18 @@ fun NowPlayingScreen(
                     }
                 }
                 if (lo.artistFirst) { artist(); title() } else { title(); artist() }
+                // 次に流れる曲（キューの先頭）。曲名・アーティスト名と同じ場所に、小さく添える
+                sp?.nextTrack?.takeIf { sp.trackName != null }?.let {
+                    Text(
+                        L("次: $it", "Next: $it"),
+                        color = Color.White.copy(alpha = 0.5f),
+                        fontSize = (lo.artistSize * 0.7f).coerceAtLeast(11f).tu,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = align,
+                        modifier = Modifier.padding(top = 4.dp).widthIn(max = blockWidth),
+                    )
+                }
             }
         }
 
@@ -325,6 +337,14 @@ fun NowPlayingScreen(
                     if (sp.playing) ControlButton(WdIcons.Pause, L("一時停止", "Pause"), on, scale) { onControl("pause") }
                     else ControlButton(WdIcons.Play, L("再生", "Play"), on, scale) { onControl("play") }
                     ControlButton(WdIcons.Next, L("次の曲", "Next"), on, scale) { onControl("next") }
+                    // 「いいね」。権限が無いとき（連携をやり直すまで）は押しても案内が出るだけなので薄く出す
+                    sp.liked?.let { liked ->
+                        ControlButton(
+                            if (liked) WdIcons.HeartFilled else WdIcons.HeartOutline,
+                            if (liked) L("いいねを外す", "Remove like") else L("いいね", "Like"),
+                            on, scale,
+                        ) { onControl(if (liked) "unlike" else "like") }
+                    }
                 }
             }
             // 再生時間。既定では操作ボタンと同じ高さの枠の真ん中に、記号と同じくらいの大きさの数字で

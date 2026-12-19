@@ -149,6 +149,10 @@ dependencies {
     // Ktor のエンジン（ktor-client-okhttp）と、CalDAV・写真・船舶の直接の取得で共有する。
     // Ktor が引き込む新しい版は compileSdk 37 を求めるため、版を固定する
     implementation(libs.okhttp) { version { strictly(libs.versions.okhttp.get()) } }
+    // APK の署名の確認（Ed25519。標準の java.security は API 33 以降のため）
+    implementation(libs.tink.android)
+    // 設定の URL の QR コード（Java だけの小さな部品）
+    implementation(libs.zxing.core)
 
     implementation(libs.kotlinx.serialization.json)
 

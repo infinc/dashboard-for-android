@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -35,6 +36,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.dashboard.ui.common.TICK_MS
 import app.dashboard.ui.common.awaitTick
+import app.dashboard.ui.common.tickEvery
+import app.dashboard.data.animTickMultiple
 import app.dashboard.ui.common.awaitUncovered
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -156,7 +159,8 @@ private const val LEAN_S = 0.9f
 private const val SPIN_UP_S = 1.4f
 
 @Composable
-fun Hamster(modifier: Modifier = Modifier) {
+fun Hamster(modifier: Modifier = Modifier, fps: Int = 15) {
+    val fps by rememberUpdatedState(fps)
     var mode by remember { mutableStateOf(Mode.RUN) }
     var x by remember { mutableFloatStateOf(0f) }
     var dir by remember { mutableIntStateOf(-1) }
@@ -169,11 +173,12 @@ fun Hamster(modifier: Modifier = Modifier) {
         var prev = 0L
         while (true) {
             awaitUncovered()
-            withFrameMillis {
-                // 動きは毎フレーム進め、描き直しはほかの絵と同じ刻み（約 30 コマ/秒、TICK_MS）にする
+            // 動きも描き直しも、ほかの絵と同じ刻み（約 30 コマ/秒、TICK_MS）で進める。
+            // 毎フレーム（60 コマ/秒）起こすと、描かないフレームでも画面全体の処理が走って CPU を食う
+            awaitTick(prev, tickEvery(TICK_MS * animTickMultiple(fps))) {
                 motion.step(mode, it, if (prev == 0L) 0f else (it - prev).coerceAtMost(100) / 1000f)
                 prev = it
-                if (it / TICK_MS != time / TICK_MS) time = it
+                time = it
             }
         }
     }
@@ -187,7 +192,7 @@ fun Hamster(modifier: Modifier = Modifier) {
             var prev = withFrameMillis { it }
             while (abs(target - x) > 0.5f) {
                 awaitUncovered()
-                prev = awaitTick(prev) { now ->
+                prev = awaitTick(prev, tickEvery(TICK_MS * animTickMultiple(fps))) { now ->
                     val step = WALK_SPEED * ((now - prev).coerceAtMost(100) / 1000f)
                     x = if (abs(target - x) <= step) target else x + dir * step
                 }
@@ -206,7 +211,7 @@ fun Hamster(modifier: Modifier = Modifier) {
             mode = next
             while (!motion.done) {
                 awaitUncovered()
-                withFrameMillis { }
+                delay(50)
             }
         }
         x = 0f

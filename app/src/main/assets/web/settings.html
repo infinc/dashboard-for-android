@@ -45,6 +45,9 @@
       <button class="nav-item" type="button" data-pane="notify">
         <i class="dot dot-off"></i><span>通知</span>
       </button>
+      <button class="nav-item" type="button" data-pane="privacy">
+        <i class="dot dot-off"></i><span>プライバシーモード</span>
+      </button>
 
       <div class="nav-group">カード</div>
       <button class="nav-item" type="button" data-pane="clock">
@@ -122,14 +125,26 @@
       <button class="nav-item" type="button" data-pane="ships">
         <i class="dot" data-w="showShips"></i><span>船舶</span>
       </button>
+      <button class="nav-item" type="button" data-pane="camera">
+        <i class="dot" data-w="showCamera"></i><span>カメラ</span>
+      </button>
       <button class="nav-item" type="button" data-pane="github">
         <i class="dot" data-w="showGithub"></i><span>GitHub</span>
+      </button>
+      <button class="nav-item" type="button" data-pane="home">
+        <i class="dot" data-w="showHome"></i><span>スマートホーム</span>
       </button>
       <button class="nav-item" type="button" data-pane="todo">
         <i class="dot" data-w="showTodo"></i><span>Todo</span>
       </button>
       <button class="nav-item" type="button" data-pane="health">
         <i class="dot" data-w="showHealth"></i><span>空気・体調</span>
+      </button>
+      <button class="nav-item" type="button" data-pane="lore">
+        <i class="dot" data-w="showLore"></i><span>六曜・旧暦</span>
+      </button>
+      <button class="nav-item" type="button" data-pane="quote">
+        <i class="dot" data-w="showQuote"></i><span>今日の一句・名言</span>
       </button>
       <button class="nav-item" type="button" data-pane="widgets">
         <i class="dot" id="widgetsDot"></i><span>自作カード</span>
@@ -209,7 +224,13 @@
     <!-- ============================================================ カードの配置 -->
     <section class="pane" data-pane="layout">
       <h1>カードの配置</h1>
-      <p class="lead">横向きのダッシュボードを縮めて描いています。カードの右の壁（つまみ）を左右にドラッグすると幅が、下の壁を上下にドラッグすると高さが、カードそのものを掴んで動かすと置き場所（ほかの行・同じ行の順番）が変わります。</p>
+      <p class="lead">ダッシュボードを縮めて描いています（上の「横向き」「縦向き」で切り替えます）。カードの右の壁（つまみ）を左右にドラッグすると幅が、下の壁を上下にドラッグすると高さが、カードそのものを掴んで動かすと置き場所（ほかの行・同じ行の順番）が変わります。</p>
+
+      <div class="field lay-actions">
+        <button id="layoutTabL" class="ghost active" type="button">横向き</button>
+        <button id="layoutTabP" class="ghost" type="button">縦向き</button>
+        <span class="status">タブレットを縦にして使うときは「縦向き」の配置が使われます。</span>
+      </div>
 
       <div class="field">
         <div id="layoutEditor" class="lay"></div>
@@ -243,7 +264,7 @@
         カードは、それ以上狭めると中身が崩れる幅（最小の幅）より狭くはできません。カードを表示するとき、空きが足りなければ
         ほかのカードを最小の幅まで縮めて入れます。それでも入らないときは、そのカードは表示できません（理由をお知らせします）。
       </div>
-      <div class="notice info">縦向きの画面では、この配置の順番のまま 2 列に並べます（幅と高さは使いません）。</div>
+      <div class="notice info">縦向きは「縦向き」の配置で別に決められます。「自動」のときは、横向きの配置の順番のまま 2 列に並べます（幅と高さは使いません）。</div>
     </section>
 
     <!-- ============================================================ テーマ -->
@@ -297,6 +318,25 @@
           <div class="radius-card" style="flex:0.8"><span>Todo</span><small>• 買い物<br>• 洗濯</small></div>
         </div>
       </div>
+
+      <div class="field">
+        <label for="weatherFx">天気に合わせた背景の動き</label>
+        <select id="weatherFx">
+          <option value="off">切る</option>
+          <option value="auto">天気に合わせる</option>
+          <option value="rain">雨（試し）</option>
+          <option value="snow">雪（試し）</option>
+          <option value="storm">雷雨（試し）</option>
+          <option value="fog">霧（試し）</option>
+          <option value="stars">星空（試し）</option>
+        </select>
+        <div class="hint">雨粒・雪・雷・霧・星空を、カードの下の背景にゆっくり動かします（背景が透けて見えるよう、カードの不透明度を下げると目立ちます）。描き直しが増えるので、古い端末では「切る」のままがおすすめです。「天気に合わせる」以外は試し用に固定します。</div>
+      </div>
+      <div class="field">
+        <label for="weatherFxLevel">動きの量 <b id="weatherFxLevelValue" class="val"></b></label>
+        <input id="weatherFxLevel" type="range" min="1" max="3" step="1">
+        <div class="hint">1 が少なめ、3 が多め（粒の数）。</div>
+      </div>
     </section>
 
     <!-- ============================================================ 画面 -->
@@ -326,6 +366,11 @@
           <label for="idleDimBrightness">暗くしたときの明るさ <b id="idleDimBrightnessValue" class="val"></b></label>
           <input id="idleDimBrightness" type="range" min="5" max="100" step="5">
         </div>
+      </div>
+
+      <div class="field">
+        <label class="toggle"><input type="checkbox" id="voiceEnabled"> 声で操作する（フッターのマイクのボタン）</label>
+        <div class="hint">フッターにマイクのボタンを出します。押して 1 文話すと、タイマー・プリセットの切り替え・プライバシーモード・全画面を開く／閉じる・Spotify の操作を声で動かせます（例:「10 分のタイマー」「夜にして」「雨雲を全画面で見せて」「次の曲」）。端末の音声認識を使い、音声は保存せず、このアプリからは外へ送りません。初めて押したときにマイクの許可を求めます。</div>
       </div>
 
       <div class="field">
@@ -549,6 +594,18 @@
       </div>
 
       <div class="field">
+        <label for="quakeAlert">強い揺れの警報（強震モニタ）</label>
+        <label class="toggle"><input type="checkbox" id="quakeAlert"> 警報を出す</label>
+        <select id="quakeAlertLevel">
+          <option value="3">震度3の目安以上</option>
+          <option value="4">震度4の目安以上</option>
+          <option value="5">震度5の目安以上</option>
+        </select>
+        <div class="hint">強震モニタのリアルタイム震度の画像を 5 秒ごとに取り、地点のまわりがこの強さ以上の色になったら、全画面の警報と音で知らせます。気象庁の発表を待たない保険です。</div>
+        <div class="notice">画像の色から読む目安で、公式の震度でも緊急地震速報でもありません（観測点の色を見るので、揺れてから数秒〜十数秒遅れます）。誤作動を避けるため 2 回続けて見えたときだけ出し、一度出したら 5 分は出しません。音は「通知」の防災の音です。画像の取得が増えるため、通信量は 1 日 100 MB ほどです。</div>
+      </div>
+
+      <div class="field">
         <label>カードに出す情報</label>
         <div class="toggles">
           <label class="toggle"><input type="checkbox" data-w="disasterShowTyphoon"> 台風情報</label>
@@ -679,7 +736,8 @@
 
       <div class="notice">
         操作は Spotify で鳴らしている端末に送るもので、<strong>このタブレットからは音は出ません</strong>
-        （曲送りには Spotify Premium が必要です）。履歴・ライブラリ・プレイリストには触りません。<br>
+        （曲送りには Spotify Premium が必要です）。「いいね」には保存した曲（ライブラリ）の読み書きを使い、履歴・プレイリストには触りません。
+        <strong>「次の曲」と「いいね」は、連携をやり直すと使えます</strong>（権限を足したため。「連携を解除」→ もう一度連携）。<br>
         使うには Spotify のアプリ登録が必要です:
         <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard</a>
         で「Create app」→ <strong>Redirect URI</strong> に
@@ -704,6 +762,16 @@
       <div class="field">
         <label class="toggle"><input type="checkbox" data-w="wifiShowGlobe"> 回る地球を表示する</label>
         <div class="hint">外すと、その幅ぶん速度と SSID の列が広がります。</div>
+      </div>
+      <div class="field">
+        <label for="globeFps">地球の動きのコマ数</label>
+        <select id="globeFps">
+          <option value="30">30 コマ/秒（なめらか・CPU 多め）</option>
+          <option value="15">15 コマ/秒</option>
+          <option value="10">10 コマ/秒</option>
+          <option value="5">5 コマ/秒（CPU 少なめ）</option>
+        </select>
+        <div class="hint">多いほどなめらかですが、CPU を使います。画面を暗くしている間は、この 4 分の 1 になります。</div>
       </div>
 
       <div class="notice info">
@@ -755,6 +823,19 @@
       <div class="field" style="max-width:220px">
         <label for="feedMax">表示件数</label>
         <input id="feedMax" type="number" min="1" max="40">
+      </div>
+
+      <div class="field">
+        <label>全画面のリーダー</label>
+        <label class="toggle"><input type="checkbox" id="feedShowSummary"> 要約を出す</label>
+        <select id="feedAutoPage">
+          <option value="0">自動めくりしない</option>
+          <option value="8">8 秒ごとに次の記事</option>
+          <option value="15">15 秒ごとに次の記事</option>
+          <option value="30">30 秒ごとに次の記事</option>
+          <option value="60">60 秒ごとに次の記事</option>
+        </select>
+        <div class="hint">ニュースカードの全画面ボタン（見出しを押してもよい）で、1 件ずつ大きく読めます。</div>
       </div>
     </section>
 
@@ -1109,6 +1190,16 @@
       <div class="field">
         <label class="toggle"><input type="checkbox" id="photosShuffle"> 順番を混ぜる（オフなら新しい写真から順に）</label>
       </div>
+      <div class="field">
+        <label for="photosStyle">全画面の見せ方</label>
+        <select id="photosStyle">
+          <option value="plain">写真だけ</option>
+          <option value="kenburns">ゆっくり拡大（ケン・バーンズ）</option>
+          <option value="clock">時計と天気を重ねる</option>
+          <option value="collage">コラージュ（4 枚）</option>
+        </select>
+        <div class="hint">写真カードを長押しすると全画面（スクリーンセーバー）になります。</div>
+      </div>
       <div class="status" id="photosStatus"></div>
       <div class="notice info">
         iCloud 写真のライブラリそのものは、Apple ID の 2 ファクタ認証が要る非公開の仕組みのため読めません（App 用パスワードも使えません）。
@@ -1126,6 +1217,16 @@
         位置は adsb.lol の公開 API（登録不要、ODbL）から、カードを表示している間だけ 15 秒ごとに地図のまわり（最大 250 海里）を取ります。
         受信は世界中のボランティアの受信機によるもので、海の上や受信機の少ない地域では出ない機体があります。
       </div>
+    </section>
+
+    <section class="pane" data-pane="camera">
+      <h1>カメラ</h1>
+      <p class="lead">ネットワークカメラの静止画（スナップショット）を一定の間隔で取って出すカードです（最大 4 台）。映像は端末の外へ出さず、保存もしません。プライバシーモードでは既定で伏せます。</p>
+      <div class="field card-switch">
+        <label class="toggle"><input type="checkbox" data-w="showCamera" data-card> このカードをダッシュボードに表示する</label>
+      </div>
+      <div id="cameraRoot"></div>
+      <div class="notice info">暗号化されていない http:// は、LAN の機器だけに接続します（LAN の外は https:// が必要です）。静止画（JPEG / PNG）を返す URL に対応しています。動画のストリーム（MJPEG・RTSP）には対応していません。URL に user:pass@ を書いても、保存するときにユーザー名とパスワードに分けます。</div>
     </section>
 
     <section class="pane" data-pane="ships">
@@ -1182,6 +1283,42 @@
       <div class="status" id="githubStatus"></div>
     </section>
 
+    <section class="pane" data-pane="home">
+      <h1>スマートホーム</h1>
+      <p class="lead">Nature Remo と SwitchBot の温度・湿度・照度・人感・電力を出すカードです。読むだけで、家電の操作はしません。カードを表示している間だけ、下の間隔で取得します。</p>
+      <div class="field card-switch">
+        <label class="toggle"><input type="checkbox" data-w="showHome" data-card> このカードをダッシュボードに表示する</label>
+      </div>
+      <div class="field" style="max-width:420px">
+        <label for="homeRemoToken">Nature Remo のアクセストークン</label>
+        <input id="homeRemoToken" type="password" autocomplete="new-password">
+        <div class="hint">home.nature.global にログインして「Generate access token」で作ります（Remo 本体の温湿度・照度・人感と、スマートメーターの電力を読みます）。保存済みの値は表示しません。</div>
+      </div>
+      <div class="field" style="max-width:420px">
+        <label for="homeSbToken">SwitchBot のトークン</label>
+        <input id="homeSbToken" type="password" autocomplete="new-password">
+        <label for="homeSbSecret" style="margin-top:8px">SwitchBot のシークレット</label>
+        <input id="homeSbSecret" type="password" autocomplete="new-password">
+        <div class="hint">SwitchBot アプリ → プロフィール → 設定 → アプリバージョンを 10 回タップ →「開発者向けオプション」で、トークンとシークレットキーを取り出します（両方が必要です）。保存済みの値は表示しません。</div>
+      </div>
+      <div class="field" style="max-width:320px">
+        <label for="homeInterval">取得の間隔</label>
+        <select id="homeInterval">
+          <option value="2">2 分</option>
+          <option value="5">5 分</option>
+          <option value="10">10 分</option>
+          <option value="30">30 分</option>
+        </select>
+        <div class="hint">Nature Remo は 5 分に 30 回、SwitchBot は 1 日 10000 回までです。機器が多いときは長めにしてください。</div>
+      </div>
+      <div class="field">
+        <label>カードに出す機器</label>
+        <div id="homeDevices"></div>
+        <div class="hint" id="homeDevicesHint">まだ機器を読み込めていません。トークンを保存してカードを表示すると、ここに並びます。</div>
+      </div>
+      <div class="status" id="homeStatus"></div>
+    </section>
+
     <section class="pane" data-pane="health">
       <h1>空気・体調</h1>
       <p class="lead">暑さ指数（WBGT）・紫外線・PM2.5 の今の値と段階、今日のいちばん高い値を出すカードです。地点は「場所」で決めます。Open-Meteo から 30 分ごとに取得します。</p>
@@ -1189,6 +1326,49 @@
         <label class="toggle"><input type="checkbox" data-w="showHealth" data-card> このカードをダッシュボードに表示する</label>
       </div>
       <div class="notice info">暑さ指数は気温・湿度・日射・風から計算した推定値です（環境省の発表値ではありません）。段階は日本生気象学会の指針、紫外線は WHO の区分、PM2.5 は環境基準（日平均 35 µg/m³）と注意喚起の目安（70 µg/m³）によります。花粉は日本の予報を出す無料の取得先が無いため出していません。</div>
+    </section>
+
+    <section class="pane" data-pane="privacy">
+      <h1>プライバシーモード</h1>
+      <p class="lead">ダッシュボードの右下の目のボタン（スマホのリモコンからも）を押すと、ここで選んだカードの中身をすぐに伏せます。来客のときなどに使います。もう一度押すと戻ります。</p>
+      <div class="field">
+        <label>伏せるカード</label>
+        <div class="hint">「全部伏せる」は見出しだけ、「ぼかす」は中身がぼやけて読めなくなります（Android 12 未満では全部伏せる）。伏せる・ぼかすカードは全画面も開けず、LINE メモのバナーも本文を出しません。</div>
+        <div class="toggles" id="privacyCards"></div>
+      </div>
+      <div class="field">
+        <label>自動で入れる・戻す</label>
+        <div class="hint">時間帯の中は自動でオン、外れたら自動でオフ（夜をまたいでもよい）。手で切り替えたら、次の境目までその状態を優先します。例: 08:30〜18:00。空欄なら使いません。</div>
+        <input type="text" id="privacyFrom" placeholder="HH:mm" maxlength="5" style="width:6em"> 〜 <input type="text" id="privacyTo" placeholder="HH:mm" maxlength="5" style="width:6em">
+      </div>
+      <div class="field">
+        <label for="privacyAutoOff">手でオンにしたあと自動で戻す</label>
+        <select id="privacyAutoOff">
+          <option value="0">戻さない</option>
+          <option value="10">10 分後</option>
+          <option value="30">30 分後</option>
+          <option value="60">1 時間後</option>
+          <option value="180">3 時間後</option>
+        </select>
+      </div>
+      <div class="notice info">伏せるのは画面の表示だけです。LAN に公開している設定画面（PIN で守られています）には、データがそのまま出ます。</div>
+    </section>
+
+    <section class="pane" data-pane="lore">
+      <h1>六曜・旧暦</h1>
+      <p class="lead">今日の六曜（大安・仏滅など）、旧暦の月日、二十四節気（いまの節気と次の節気までの日数）を出すカードです。通信せず、端末の中で計算します。</p>
+      <div class="field card-switch">
+        <label class="toggle"><input type="checkbox" data-w="showLore" data-card> このカードをダッシュボードに表示する</label>
+      </div>
+      <div class="notice info">旧暦は新月と太陽の位置から計算しています。節気・中気が日付の変わり目にあたる日だけ、天文台の暦と 1 日ずれることがあります。</div>
+    </section>
+
+    <section class="pane" data-pane="quote">
+      <h1>今日の一句・名言</h1>
+      <p class="lead">俳句・ことわざ・古今の言葉を 1 日に 1 つ出すカードです（100 件を同梱。通信しません）。英語表示のときは英訳を出します。</p>
+      <div class="field card-switch">
+        <label class="toggle"><input type="checkbox" data-w="showQuote" data-card> このカードをダッシュボードに表示する</label>
+      </div>
     </section>
 
     <section class="pane" data-pane="widgets">
@@ -1219,6 +1399,17 @@
 
       <div class="field card-switch">
         <label class="toggle"><input type="checkbox" data-w="showHamster"> ダッシュボードに表示する</label>
+      </div>
+
+      <div class="field">
+        <label for="hamsterFps">ハムスターの動きのコマ数</label>
+        <select id="hamsterFps">
+          <option value="30">30 コマ/秒（なめらか・CPU 多め）</option>
+          <option value="15">15 コマ/秒</option>
+          <option value="10">10 コマ/秒</option>
+          <option value="5">5 コマ/秒（CPU 少なめ）</option>
+        </select>
+        <div class="hint">多いほどなめらかですが、CPU を使います。画面を暗くしている間は、この 4 分の 1 になります。</div>
       </div>
 
       <div class="notice info">
@@ -1286,6 +1477,8 @@
           <div class="notice" id="notifyLanNote" hidden>他の端末から送るには「ネットワーク」で LAN 公開を有効にしてください。</div>
         </div>
       </div>
+
+      <div id="hooksRoot"></div>
     </section>
 
     <!-- ============================================================ バックアップ -->
@@ -1340,6 +1533,8 @@
 <script src="/static/js/i18n-en.js"></script>
 <script src="/static/js/i18n.js"></script>
 <script src="/static/js/widgets.js"></script>
+<script src="/static/js/hooks.js"></script>
+<script src="/static/js/camera.js"></script>
 <script src="/static/js/settings.js"></script>
 </body>
 </html>

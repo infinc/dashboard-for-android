@@ -129,4 +129,54 @@ class CardLayoutTest {
         assertEquals(listOf(emptyList<Tile>()), CardLayout.wrapRow(emptyList()))
         assertEquals(1, CardLayout.wrapRow(listOf(Tile(Card.CLOCK, 12), Tile(Card.WEATHER, 12))).size)
     }
+
+    private val portrait = CardLayout.Area(heightDp = 1100, screenWidthDp = 800, screenHeightDp = 1280)
+
+    @Test
+    fun `portrait minimum width is 1_7 times and never above a half-width pair`() {
+        assertEquals(Card.CLOCK.min, CardLayout.minSpan(Card.CLOCK, portrait = false))
+        Card.entries.forEach { c ->
+            val min = CardLayout.minSpan(c, portrait = true)
+            assertEquals(minOf(24, (c.min * 170 + 99) / 100), min)
+            assertTrue("${c.name} must fit in 12 columns", min <= 12)
+        }
+    }
+
+    @Test
+    fun `portrait uses its own layout and leaves the landscape one alone`() {
+        // 時刻と天気だけを表示する
+        val only = Card.entries.fold(DisplayConfig()) { d, c -> c.show(d, c == Card.CLOCK || c == Card.WEATHER) }
+        val d = only.copy(
+            cardLayout = listOf(listOf(CardSlot("CLOCK", 12, 1), CardSlot("WEATHER", 12, 1))),
+            cardLayoutPortrait = listOf(listOf(CardSlot("CLOCK", 24, 1)), listOf(CardSlot("WEATHER", 24, 2))),
+        )
+        val portraitRows = CardLayout.rows(d, portrait)
+        assertEquals(24, portraitRows[0].single { it.card == Card.CLOCK }.span)
+        assertEquals(2, portraitRows[1].single { it.card == Card.WEATHER }.height)
+        // 横向きはそのまま
+        assertEquals(12, CardLayout.rows(d, tablet)[0].single { it.card == Card.CLOCK }.span)
+    }
+
+    @Test
+    fun `portrait spans below the portrait minimum are raised`() {
+        val d = DisplayConfig(cardLayoutPortrait = listOf(listOf(CardSlot("WEATHER", 7, 1))))
+        val span = CardLayout.slots(d, portrait = true).single().single().span
+        assertEquals(CardLayout.minSpan(Card.WEATHER, true), span)
+    }
+
+    @Test
+    fun `showing a card puts it into the portrait layout too`() {
+        val before = DisplayConfig(showTodo = false, cardLayoutPortrait = listOf(listOf(CardSlot("CLOCK", 24, 1))))
+        val adjusted = CardLayout.adjust(before, before.copy(showTodo = true), tablet)
+        val cards = adjusted.display.cardLayoutPortrait.flatten().map { it.card }
+        assertTrue("TODO" in cards)
+    }
+
+    @Test
+    fun `an empty portrait layout stays empty and arranges in two columns`() {
+        val d = DisplayConfig()
+        assertTrue(CardLayout.adjust(d, d.copy(showTodo = true), tablet).display.cardLayoutPortrait.isEmpty())
+        val rows = CardLayout.editorRowsPortrait(d)
+        assertTrue(rows.flatten().all { it.span == 12 || it.span == 24 })
+    }
 }

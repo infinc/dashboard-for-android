@@ -38,7 +38,7 @@ document.getElementById("form").addEventListener("submit", async (e) => {
       body: JSON.stringify({ pin: document.getElementById("pin").value }),
     });
     const data = await res.json();
-    if (res.ok && data.ok) { location.href = "/settings"; return; }
+    if (res.ok && data.ok) { location.href = location.pathname === "/remote" ? "/remote" : "/settings"; return; }
     msg.textContent = data.message || L("ログインできませんでした", "Couldn't sign in");
     if (data.remaining != null) msg.textContent += L(`（残り ${data.remaining} 回）`, ` (${data.remaining} attempts left)`);
     if (data.retryAfterSeconds != null) {

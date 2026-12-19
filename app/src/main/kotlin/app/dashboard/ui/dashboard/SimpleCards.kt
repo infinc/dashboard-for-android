@@ -332,16 +332,19 @@ fun MemoCard(memo: MemoState?, enabled: Boolean, now: Long, modifier: Modifier) 
 // ---------------------------------------------------------------- ニュース
 
 @Composable
-fun NewsCard(feed: FeedState?, enabled: Boolean, now: Long, modifier: Modifier) {
+fun NewsCard(feed: FeedState?, enabled: Boolean, now: Long, onOpen: (Int) -> Unit, modifier: Modifier) {
     val items = feed?.items.orEmpty()
-    WdCard(L("ニュース", "News"), modifier, note = if (enabled && feed != null && feed.fetchedAt > 0) relative(feed.fetchedAt, now) else null) {
+    WdCard(
+        L("ニュース", "News"), modifier, note = if (enabled && feed != null && feed.fetchedAt > 0) relative(feed.fetchedAt, now) else null,
+        titleAction = if (enabled && items.isNotEmpty()) ({ ExpandButton({ onOpen(0) }, Wd.Text3) }) else null,
+    ) {
         when {
             !enabled -> EmptyText(L("フィードは未設定です。設定画面で RSS の URL を登録してください。", "No feeds set. Add RSS URLs in Settings."))
             items.isEmpty() -> EmptyText(if (feed?.lastError != null) L("取得できません", "Unavailable") else L("記事がありません", "No articles"))
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 items.forEachIndexed { i, item ->
                     if (i > 0) Hairline()
-                    Column(Modifier.padding(vertical = 5.dp)) {
+                    Column(Modifier.clickable { onOpen(i) }.padding(vertical = 5.dp)) {
                         Text(item.title, fontSize = 13.5f.tu, lineHeight = 1.45.em, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (!item.source.isNullOrEmpty()) {
                             Text(item.source, color = Wd.Text3, fontSize = 11.5f.tu, modifier = Modifier.padding(top = 2.dp))

@@ -147,6 +147,10 @@ class PresetController(private val graph: AppGraph) {
         train = base.train.copy(token = current.train.token, challengeToken = current.train.challengeToken),
         ships = current.ships,
         notifyApi = current.notifyApi,
+        hooks = current.hooks,
+        camera = current.camera,
+        // スマートホームのトークンは機器の持ち主のものなので、プリセットでは変えない
+        home = base.home.copy(remoToken = current.home.remoToken, switchbotToken = current.home.switchbotToken, switchbotSecret = current.home.switchbotSecret),
         github = if (base.github.user == current.github.user) base.github.copy(token = current.github.token) else base.github,
         // 外から送る口はプリセットで変えない。ヘッダーの値（トークン）は同じ送り先・同じ名前のときだけいまの値
         widgets = base.widgets.copy(
